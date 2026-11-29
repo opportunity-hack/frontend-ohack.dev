@@ -278,7 +278,16 @@ export default function Footer() {
                 Sponsor Social Good
               </StyledLink>{" "}
               <OpenInNewIcon style={{ color: accessibilityStyles.linkColor }} />
-            </LinkListItem>            
+            </LinkListItem>
+            <LinkListItem key="hosthackathon">
+              <StyledLink href="/hack/request" style={{ 
+                color: accessibilityStyles.linkColor,
+                fontWeight: "500",
+                fontSize: "1.05rem",
+              }}>
+                Host a Hackathon
+              </StyledLink>
+            </LinkListItem>
             <LinkListItem key="faqohack">
               <StyledLink href="https://www.ohack.org/about/faq" style={{ 
                 color: accessibilityStyles.linkColor,

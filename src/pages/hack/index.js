@@ -456,24 +456,54 @@ const HackathonIndex = ({ nextEvent }) => {
             Help us keep organizing impactful hackathons. Partner with us to
             support the next generation of social-impact technologists.
           </Typography>
-          <Button
-            variant="contained"
-            disableElevation
-            size="large"
-            component={Link}
-            href="/sponsor"
+          <Box
             sx={{
-              textTransform: "none",
-              fontWeight: 600,
-              borderRadius: "5px",
-              bgcolor: "#fff",
-              color: RX.brand,
-              "&:hover": { bgcolor: "#f0ece2" },
+              display: "flex",
+              gap: 2,
+              justifyContent: "center",
+              flexWrap: "wrap",
             }}
-            onClick={() => track("cta_click", "become_sponsor")}
           >
-            Become a sponsor
-          </Button>
+            <Button
+              variant="contained"
+              disableElevation
+              size="large"
+              component={Link}
+              href="/sponsor"
+              sx={{
+                textTransform: "none",
+                fontWeight: 600,
+                borderRadius: "5px",
+                bgcolor: "#fff",
+                color: RX.brand,
+                "&:hover": { bgcolor: "#f0ece2" },
+              }}
+              onClick={() => track("cta_click", "become_sponsor")}
+            >
+              Become a sponsor
+            </Button>
+            <Button
+              variant="outlined"
+              disableElevation
+              size="large"
+              component={Link}
+              href="/hack/request"
+              sx={{
+                textTransform: "none",
+                fontWeight: 600,
+                borderRadius: "5px",
+                borderColor: "#fff",
+                color: "#fff",
+                "&:hover": {
+                  borderColor: "#f0ece2",
+                  bgcolor: "rgba(255,255,255,0.1)",
+                },
+              }}
+              onClick={() => track("cta_click", "host_hackathon")}
+            >
+              Host a hackathon
+            </Button>
+          </Box>
         </Paper>
       </LayoutContainer>
     </Box>
