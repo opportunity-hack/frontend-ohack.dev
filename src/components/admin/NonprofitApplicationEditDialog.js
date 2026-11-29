@@ -43,6 +43,7 @@ const NonprofitApplicationEditDialog = ({
     { name: "name", label: "Name", type: "text" },
     { name: "organization", label: "Organization", type: "text" },
     { name: "email", label: "Email", type: "email" },
+    { name: "state", label: "State", type: "text" },
     { name: "isNonProfit", label: "Is Nonprofit", type: "checkbox" },
     { name: "idea", label: "Idea", type: "multiline" },
     { name: "notes", label: "Notes", type: "multiline" },
