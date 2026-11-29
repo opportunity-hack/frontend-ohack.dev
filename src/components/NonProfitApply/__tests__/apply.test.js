@@ -9,7 +9,7 @@ import React from "react";
 import { render, screen, fireEvent, waitFor } from "@testing-library/react";
 import "@testing-library/jest-dom";
 import { ThemeProvider, createTheme } from "@mui/material/styles";
-import Apply from "../index";
+import Apply from "../../../pages/nonprofits/apply/index";
 
 const theme = createTheme();
 
