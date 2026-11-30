@@ -77,7 +77,7 @@ const FAQ_ITEMS = [
   },
   {
     q: "Can my nonprofit request a hackathon project if we're not in Phoenix?",
-    a: "Yes — we work with nonprofits across Arizona (and beyond). Phoenix-metro nonprofits get priority because in-person stakeholder collaboration is easier, but we've worked with organizations in Tucson, Flagstaff, and statewide. Apply at /hack/request and note your location.",
+    a: "Yes — we work with nonprofits across Arizona (and beyond). Phoenix-metro nonprofits get priority because in-person stakeholder collaboration is easier, but we've worked with organizations in Tucson, Flagstaff, and statewide. Apply at /nonprofits/apply and note your location.",
   },
   {
     q: "Are there hackathons in Arizona for beginners?",
@@ -964,7 +964,7 @@ export const getStaticProps = async () => {
                 name: "Can my nonprofit request a hackathon project if we're not in Phoenix?",
                 acceptedAnswer: {
                   "@type": "Answer",
-                  text: "Yes — we work with nonprofits across Arizona (and beyond). Phoenix-metro nonprofits get priority because in-person stakeholder collaboration is easier, but we've worked with organizations in Tucson, Flagstaff, and statewide. Apply at /hack/request and note your location.",
+                  text: "Yes — we work with nonprofits across Arizona (and beyond). Phoenix-metro nonprofits get priority because in-person stakeholder collaboration is easier, but we've worked with organizations in Tucson, Flagstaff, and statewide. Apply at /nonprofits/apply and note your location.",
                 },
               },
               {

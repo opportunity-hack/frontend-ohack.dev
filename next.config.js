@@ -64,6 +64,15 @@ module.exports = {
         permanent: true,
       },
 
+      // "/hackathons" never had an index page (only /hackathons/arizona exists),
+      // so it 404s — send it to the live events listing instead. The exact
+      // source match leaves /hackathons/arizona untouched.
+      {
+        source: "/hackathons",
+        destination: "/hack",
+        permanent: true,
+      },
+
       // judge-keyword doorway pages → canonical landing page.
       // These 3 pages were deleted (June 2026); 301s preserve their link equity.
       {
