@@ -9,7 +9,9 @@ import {
   FormControlLabel,
   Switch,
   Grid,
+  MenuItem,
 } from "@mui/material";
+import { US_STATE_OPTIONS } from "../../lib/usStates";
 
 const NonprofitApplicationEditDialog = ({
   open,
@@ -43,7 +45,14 @@ const NonprofitApplicationEditDialog = ({
     { name: "name", label: "Name", type: "text" },
     { name: "organization", label: "Organization", type: "text" },
     { name: "email", label: "Email", type: "email" },
-    { name: "state", label: "State", type: "text" },
+    // A dropdown, not free text: the table bolds the exact value "Arizona",
+    // so a typed "AZ" would slip past the organizers scanning for it.
+    {
+      name: "state",
+      label: "State",
+      type: "select",
+      options: US_STATE_OPTIONS,
+    },
     { name: "isNonProfit", label: "Is Nonprofit", type: "checkbox" },
     { name: "idea", label: "Idea", type: "multiline" },
     { name: "notes", label: "Notes", type: "multiline" },
@@ -68,6 +77,25 @@ const NonprofitApplicationEditDialog = ({
                   }
                   label={field.label}
                 />
+              ) : field.type === "select" ? (
+                <TextField
+                  select
+                  name={field.name}
+                  label={field.label}
+                  fullWidth
+                  value={editedApplication[field.name] || ""}
+                  onChange={handleChange}
+                >
+                  {/* Legacy rows have no state; keep a blank choice. */}
+                  <MenuItem value="">
+                    <em>Not provided</em>
+                  </MenuItem>
+                  {field.options.map((option) => (
+                    <MenuItem key={option} value={option}>
+                      {option}
+                    </MenuItem>
+                  ))}
+                </TextField>
               ) : (
                 <TextField
                   name={field.name}

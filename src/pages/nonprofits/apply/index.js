@@ -3,6 +3,7 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import Head from 'next/head';
 import ReCaptchaProvider from '../../../components/ReCaptchaProvider';
+import { US_STATE_OPTIONS } from '../../../lib/usStates';
 import {
   TextField, Button, FormControlLabel, Checkbox, Alert, CircularProgress,
   Accordion, AccordionSummary, AccordionDetails,
@@ -84,23 +85,6 @@ const isValidTextInput = (text, fieldName, minLength = 2) => {
   }
   return true;
 };
-
-// US state the applicant lives in, plus an option for non-US applicants.
-// Must match US_STATE_OPTIONS in backend services/nonprofits_service.py.
-// Half of Opportunity Hack's effort goes to Arizona nonprofits, so this
-// is how organizers tell an Arizona application from any other.
-const US_STATE_OPTIONS = [
-  'Alabama', 'Alaska', 'Arizona', 'Arkansas', 'California', 'Colorado',
-  'Connecticut', 'Delaware', 'District of Columbia', 'Florida', 'Georgia',
-  'Hawaii', 'Idaho', 'Illinois', 'Indiana', 'Iowa', 'Kansas', 'Kentucky',
-  'Louisiana', 'Maine', 'Maryland', 'Massachusetts', 'Michigan',
-  'Minnesota', 'Mississippi', 'Missouri', 'Montana', 'Nebraska', 'Nevada',
-  'New Hampshire', 'New Jersey', 'New Mexico', 'New York',
-  'North Carolina', 'North Dakota', 'Ohio', 'Oklahoma', 'Oregon',
-  'Pennsylvania', 'Rhode Island', 'South Carolina', 'South Dakota',
-  'Tennessee', 'Texas', 'Utah', 'Vermont', 'Virginia', 'Washington',
-  'West Virginia', 'Wisconsin', 'Wyoming', 'Outside the United States',
-];
 
 const BENEFITS = [
   { icon: <CodeIcon />, title: 'Free professional development', description: 'Skilled developers build your solution during our hackathons — zero development costs for you.' },
