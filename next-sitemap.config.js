@@ -55,13 +55,17 @@ module.exports = {
     let priority = 0.5;
     let changefreq = "weekly";
 
-    if (path === "/" || path === "/about" || path === "/hackathons") {
+    // The events listing is the live page ("/hackathons" has no index page
+    // and 301s to "/hack"); the host form is a key conversion page, so it
+    // gets the same priority as the other apply/join pages.
+    if (path === "/" || path === "/about" || path === "/hack") {
       priority = 1.0;
       changefreq = "daily";
     } else if (path.startsWith("/about/")) {
       priority = 0.9;
       changefreq = "weekly";
     } else if (
+      path === "/hack/request" ||
       path.includes("judging") ||
       path.includes("judge") ||
       path.includes("mentor") ||

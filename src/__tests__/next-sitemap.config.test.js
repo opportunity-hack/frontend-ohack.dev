@@ -42,3 +42,24 @@ describe("next-sitemap.config lastmod/robots", () => {
     expect(result).not.toHaveProperty("lastmod");
   });
 });
+
+describe("next-sitemap.config transform priorities", () => {
+  it.each([
+    ["/", 1.0],
+    ["/about", 1.0],
+    ["/hack", 1.0],
+  ])("gives %s priority %s", async (path, priority) => {
+    const result = await cfg.transform(cfg, path);
+    expect(result.priority).toBe(priority);
+  });
+
+  it("gives the host form the same priority as the other apply pages", async () => {
+    const result = await cfg.transform(cfg, "/hack/request");
+    expect(result.priority).toBe(0.8);
+  });
+
+  it("no longer gives the dead /hackathons listing top priority", async () => {
+    const result = await cfg.transform(cfg, "/hackathons");
+    expect(result.priority).not.toBe(1.0);
+  });
+});

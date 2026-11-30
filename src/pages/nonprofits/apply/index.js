@@ -3,9 +3,11 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import Head from 'next/head';
 import ReCaptchaProvider from '../../../components/ReCaptchaProvider';
+import { US_STATE_OPTIONS } from '../../../lib/usStates';
 import {
   TextField, Button, FormControlLabel, Checkbox, Alert, CircularProgress,
   Accordion, AccordionSummary, AccordionDetails,
+  FormControl, InputLabel, Select, MenuItem, FormHelperText,
 } from '@mui/material';
 import ExpandMoreIcon from '@mui/icons-material/ExpandMore';
 import CodeIcon from '@mui/icons-material/Code';
@@ -135,10 +137,10 @@ const APPLY_JSON_LD = {
 function Apply({ title, description, openGraphData }) {
   const { executeRecaptcha } = useGoogleReCaptcha();
 
-  const [formData, setFormData] = useState({ name: '', email: '', organization: '', idea: '', isNonProfit: false });
+  const [formData, setFormData] = useState({ name: '', email: '', organization: '', idea: '', isNonProfit: false, state: '' });
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [submitSuccess, setSubmitSuccess] = useState(false);
-  const [lastTrackedValues, setLastTrackedValues] = useState({ name: '', email: '', organization: '', idea: '', isNonProfit: false });
+  const [lastTrackedValues, setLastTrackedValues] = useState({ name: '', email: '', organization: '', idea: '', isNonProfit: false, state: '' });
   const [formStartTime, setFormStartTime] = useState(null);
   const [formError, setFormError] = useState(null);
   const [fieldErrors, setFieldErrors] = useState({});
@@ -250,6 +252,7 @@ function Apply({ title, description, openGraphData }) {
       if (!isValidEmail(formData.email)) errors.email = 'Please enter a valid email address';
       if (!isValidTextInput(formData.name, 'name', 2)) errors.name = 'Please enter a valid name (at least 2 characters, no random strings)';
       if (formData.organization && !isValidTextInput(formData.organization, 'organization', 2)) errors.organization = 'Please enter a valid organization name (no random strings)';
+      if (!formData.state) errors.state = 'Please select the state you live in';
       if (!isValidTextInput(formData.idea, 'idea', 10)) errors.idea = 'Please provide a meaningful description of your idea (at least 10 characters)';
       if (Object.keys(errors).length > 0) {
         setFieldErrors(errors);
@@ -273,6 +276,7 @@ function Apply({ title, description, openGraphData }) {
         organization: formData.organization.trim(),
         idea: formData.idea.trim(),
         isNonProfit: formData.isNonProfit,
+        state: formData.state,
         token,
       };
       const response = await fetch(`${process.env.NEXT_PUBLIC_API_SERVER_URL}/api/messages/npo/submit-application`, {
@@ -294,11 +298,12 @@ function Apply({ title, description, openGraphData }) {
       ga.trackJourneyStep(JourneyTypes.NONPROFIT.name, JourneyTypes.NONPROFIT.steps.SUBMIT_APPLICATION, {
         organization_provided: !!formData.organization,
         is_nonprofit: formData.isNonProfit,
+        state: formData.state,
         idea_length: formData.idea.length,
         time_to_complete: timeToComplete,
       });
       if (formData.email) ga.set(formData.email);
-      setFormData({ name: '', email: '', organization: '', idea: '', isNonProfit: false });
+      setFormData({ name: '', email: '', organization: '', idea: '', isNonProfit: false, state: '' });
       formInteractionStartTime.current = null;
       setSubmitSuccess(true);
       window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -575,6 +580,27 @@ function Apply({ title, description, openGraphData }) {
                     helperText={fieldErrors.organization || "Optional — leave blank if you're an individual"}
                     onFocus={() => trackFormField('organization', formData.organization, 'focus')}
                   />
+                </div>
+
+                <div style={{ marginTop: 20 }}>
+                  <FormControl fullWidth required error={!!fieldErrors.state}>
+                    <InputLabel id="npo-state-label">State You Live In *</InputLabel>
+                    <Select
+                      labelId="npo-state-label"
+                      label="State You Live In *"
+                      name="state"
+                      value={formData.state}
+                      onChange={handleChange}
+                      required
+                      disabled={isSubmitting}
+                      onFocus={() => trackFormField('state', formData.state, 'focus')}
+                    >
+                      {US_STATE_OPTIONS.map((state) => (
+                        <MenuItem key={state} value={state}>{state}</MenuItem>
+                      ))}
+                    </Select>
+                    <FormHelperText>{fieldErrors.state || 'We put half our effort into Arizona nonprofits.'}</FormHelperText>
+                  </FormControl>
                 </div>
 
                 <div style={{ marginTop: 20 }}>

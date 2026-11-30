@@ -24,9 +24,10 @@ const HAIRLINE = "rgba(22, 24, 29, 0.12)";
 // (name/contactName, organization/charityName, idea/technicalProblem) so the
 // Idea column can take roughly half the table width as a readable text block.
 const COLUMNS = [
-  { id: "organization", label: "Organization", sortable: true, width: "17%" },
-  { id: "name", label: "Contact", sortable: true, width: "17%" },
-  { id: "idea", label: "Idea", sortable: false, width: "46%" },
+  { id: "organization", label: "Organization", sortable: true, width: "15%" },
+  { id: "name", label: "Contact", sortable: true, width: "15%" },
+  { id: "state", label: "State", sortable: true, width: "10%" },
+  { id: "idea", label: "Idea", sortable: false, width: "40%" },
   { id: "timestamp", label: "Submitted", sortable: true, width: "11%" },
   { id: "actions", label: "Actions", sortable: false, width: "9%" },
 ];
@@ -316,6 +317,25 @@ const NonprofitApplicationTable = ({
                         {application.email}
                       </Link>
                     )}
+                  </StyledTableCell>
+
+                  <StyledTableCell data-label="State">
+                    <Typography
+                      sx={{
+                        fontSize: 14.5,
+                        lineHeight: 1.4,
+                        // Arizona is the signal organizers scan for: half
+                        // of Opportunity Hack's effort goes there.
+                        fontWeight:
+                          application.state === "Arizona" ? 700 : 400,
+                        color:
+                          application.state === "Arizona"
+                            ? NAVY
+                            : "inherit",
+                      }}
+                    >
+                      {application.state || "—"}
+                    </Typography>
                   </StyledTableCell>
 
                   <StyledTableCell data-label="Idea">

@@ -1,5 +1,6 @@
 import React from "react";
 import Link from "next/link";
+import { ORG_EIN } from "../../lib/orgInfo";
 
 import OpenInNewIcon from "@mui/icons-material/OpenInNew";
 
@@ -249,7 +250,7 @@ export default function Footer() {
             color: accessibilityStyles.mutedTextColor,
             fontSize: "1rem",
           }}>
-            Opportunity Hack Inc. EIN: 84-5113049
+            Opportunity Hack Inc. EIN: {ORG_EIN}
           </MutedText>
         </TextContainer>
         <TextContainer container item xs={12} md={5} lg={4} style={{ minHeight: '320px' }}>
@@ -277,7 +278,16 @@ export default function Footer() {
                 Sponsor Social Good
               </StyledLink>{" "}
               <OpenInNewIcon style={{ color: accessibilityStyles.linkColor }} />
-            </LinkListItem>            
+            </LinkListItem>
+            <LinkListItem key="hosthackathon">
+              <StyledLink href="/hack/request" style={{ 
+                color: accessibilityStyles.linkColor,
+                fontWeight: "500",
+                fontSize: "1.05rem",
+              }}>
+                Host a Hackathon
+              </StyledLink>
+            </LinkListItem>
             <LinkListItem key="faqohack">
               <StyledLink href="https://www.ohack.org/about/faq" style={{ 
                 color: accessibilityStyles.linkColor,

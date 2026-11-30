@@ -26,6 +26,11 @@ const STATS = [
   { value: "Since 2013", label: "Code for good" },
 ];
 
+// The step-by-step host playbook. The Runbook site's own front door is an
+// unconfigured placeholder, so link straight at the pre-work docs.
+const RUNBOOK_URL =
+  "https://opportunity-hack.github.io/Runbook/docs/Runbook/pre-work/";
+
 // Sets expectations up front — especially for first-time student organizers
 // who worry the form is a commitment. It isn't; it starts a conversation.
 const HOW_IT_WORKS = [
@@ -39,7 +44,20 @@ const HOW_IT_WORKS = [
   },
   {
     title: "We help you run it",
-    desc: "Mentors, judges, our nonprofit network, and a battle-tested playbook — so you're never figuring it out alone.",
+    desc: (
+      <>
+        Mentors, judges, our nonprofit network, and a battle-tested{" "}
+        <a
+          href={RUNBOOK_URL}
+          target="_blank"
+          rel="noreferrer"
+          className="ohx-link"
+        >
+          playbook
+        </a>{" "}
+        — so you&apos;re never figuring it out alone.
+      </>
+    ),
   },
 ];
 
@@ -62,7 +80,24 @@ const BENEFITS = [
   {
     icon: <AutoStoriesRounded />,
     title: "We bring the playbook",
-    desc: "Twelve years of running these. You get the templates, judging rubric, and hands-on support.",
+    desc: (
+      <>
+        Twelve years of running these. You get the{" "}
+        <a
+          href={RUNBOOK_URL}
+          target="_blank"
+          rel="noreferrer"
+          className="ohx-link"
+        >
+          templates and host playbook
+        </a>
+        , the{" "}
+        <Link href="/about/judges#judging-criteria" className="ohx-link">
+          judging rubric
+        </Link>
+        , and hands-on support.
+      </>
+    ),
   },
 ];
 
@@ -80,12 +115,14 @@ export default function CreateHackathon() {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify(formData),
-        }
+        },
       );
 
       if (!response.ok) {
         throw new Error("Failed to submit");
       }
+
+      const data = await response.json();
 
       gaEvent({
         action: "submit",
@@ -94,7 +131,17 @@ export default function CreateHackathon() {
         value: formData.budget,
       });
 
-      return true;
+      // A named event for this funnel, so it can be marked as a key event
+      // in GA4 the same way hacker_app_submit is. The generic "submit"
+      // above stays for continuity with past reporting.
+      gaEvent({
+        action: "hackathon_request_submit",
+        category: "CreateHackathon",
+        label: "form_submitted",
+        value: formData.budget,
+      });
+
+      return data.id;
     } catch (error) {
       console.error("Error submitting hackathon request:", error);
       throw error;
@@ -218,7 +265,10 @@ export default function CreateHackathon() {
             }}
           >
             <Eyebrow>How hosting works</Eyebrow>
-            <h2 className="ohx-display" style={{ marginTop: 8, marginBottom: 10 }}>
+            <h2
+              className="ohx-display"
+              style={{ marginTop: 8, marginBottom: 10 }}
+            >
               Three steps, and you're never alone.
             </h2>
             <p
@@ -293,7 +343,10 @@ export default function CreateHackathon() {
           }}
         >
           <Eyebrow>Why host</Eyebrow>
-          <h2 className="ohx-display" style={{ marginTop: 8, marginBottom: 28 }}>
+          <h2
+            className="ohx-display"
+            style={{ marginTop: 8, marginBottom: 28 }}
+          >
             What you and your people get.
           </h2>
           <div
@@ -347,7 +400,10 @@ export default function CreateHackathon() {
           }}
         >
           <Eyebrow>Get started</Eyebrow>
-          <h2 className="ohx-display" style={{ marginTop: 8, marginBottom: 10 }}>
+          <h2
+            className="ohx-display"
+            style={{ marginTop: 8, marginBottom: 10 }}
+          >
             Tell us about your event.
           </h2>
           <p
@@ -402,7 +458,11 @@ export default function CreateHackathon() {
                 style={{ padding: 24, background: "var(--surface)" }}
               >
                 <span
-                  style={{ color: "var(--accent)", display: "inline-flex", fontSize: "1.7rem" }}
+                  style={{
+                    color: "var(--accent)",
+                    display: "inline-flex",
+                    fontSize: "1.7rem",
+                  }}
                   aria-hidden="true"
                 >
                   <SchoolRounded fontSize="inherit" />
@@ -415,7 +475,11 @@ export default function CreateHackathon() {
                 </h3>
                 <p
                   className="ohx-muted"
-                  style={{ margin: "8px 0 0", fontSize: "0.95rem", lineHeight: 1.55 }}
+                  style={{
+                    margin: "8px 0 0",
+                    fontSize: "0.95rem",
+                    lineHeight: 1.55,
+                  }}
                 >
                   The Computer Science Club ran a student-led Opportunity Hack,
                   building tech for local environmental nonprofits.
@@ -427,7 +491,11 @@ export default function CreateHackathon() {
                 style={{ padding: 24, background: "var(--surface)" }}
               >
                 <span
-                  style={{ color: "var(--accent)", display: "inline-flex", fontSize: "1.7rem" }}
+                  style={{
+                    color: "var(--accent)",
+                    display: "inline-flex",
+                    fontSize: "1.7rem",
+                  }}
                   aria-hidden="true"
                 >
                   <BusinessRounded fontSize="inherit" />
@@ -440,7 +508,11 @@ export default function CreateHackathon() {
                 </h3>
                 <p
                   className="ohx-muted"
-                  style={{ margin: "8px 0 0", fontSize: "0.95rem", lineHeight: 1.55 }}
+                  style={{
+                    margin: "8px 0 0",
+                    fontSize: "0.95rem",
+                    lineHeight: 1.55,
+                  }}
                 >
                   Tech teams turn a hack day into real social impact and a
                   meaningful way to engage their engineers.
@@ -452,7 +524,11 @@ export default function CreateHackathon() {
                 style={{ padding: 24, background: "var(--surface)" }}
               >
                 <span
-                  style={{ color: "var(--accent)", display: "inline-flex", fontSize: "1.7rem" }}
+                  style={{
+                    color: "var(--accent)",
+                    display: "inline-flex",
+                    fontSize: "1.7rem",
+                  }}
                   aria-hidden="true"
                 >
                   <Diversity3Rounded fontSize="inherit" />
@@ -465,7 +541,11 @@ export default function CreateHackathon() {
                 </h3>
                 <p
                   className="ohx-muted"
-                  style={{ margin: "8px 0 0", fontSize: "0.95rem", lineHeight: 1.55 }}
+                  style={{
+                    margin: "8px 0 0",
+                    fontSize: "0.95rem",
+                    lineHeight: 1.55,
+                  }}
                 >
                   Local tech communities and innovation hubs bring diverse
                   talent together to support nonprofits in their region.

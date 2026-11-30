@@ -152,6 +152,7 @@ const AdminNonprofitPage = withRequiredAuthInfo(({ userClass }) => {
         applicationContactName(application),
         applicationOrganization(application),
         application.email || "",
+        application.state || "",
         applicationIdeaText(application),
         application.notes || "",
       ].some((field) => field.toLowerCase().includes(searchValue));
@@ -182,7 +183,7 @@ const AdminNonprofitPage = withRequiredAuthInfo(({ userClass }) => {
           <Grid size={{ xs: true }}>
             <TextField
               fullWidth
-              label="Search name, organization, email, or idea text"
+              label="Search name, organization, email, state, or idea text"
               value={filter}
               onChange={(e) => setFilter(e.target.value)}
             />
