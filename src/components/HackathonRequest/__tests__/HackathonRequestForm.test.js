@@ -82,6 +82,18 @@ describe("HackathonRequestForm quick wins", () => {
     ).toBeInTheDocument();
   });
 
+  it("drops the budget back to $0 when a company host switches to a university", async () => {
+    const user = userEvent.setup();
+    renderForm();
+    await user.click(screen.getByRole("radio", { name: /Company/ }));
+    await user.click(screen.getByRole("radio", { name: /University/ }));
+    await goToStep5(user);
+
+    expect(
+      await screen.findByText("Funding you have in mind: $0"),
+    ).toBeInTheDocument();
+  });
+
   it("lets step 2 through with no call date picked", async () => {
     const user = userEvent.setup();
     renderForm();
@@ -125,6 +137,67 @@ describe("HackathonRequestForm quick wins", () => {
       ).toHaveValue("Draft Club"),
     );
     expect(screen.getByLabelText(/Your name/)).toHaveValue("Draft Person");
+  });
+
+  it("lets a returning organizer throw the restored draft away", async () => {
+    const user = userEvent.setup();
+    window.localStorage.setItem(
+      DRAFT_KEY,
+      JSON.stringify({ companyName: "Draft Club" }),
+    );
+    renderForm();
+
+    await user.click(await screen.findByRole("button", { name: "Start over" }));
+
+    expect(
+      screen.getByLabelText(/School, club, or department name/),
+    ).toHaveValue("");
+    expect(window.localStorage.getItem(DRAFT_KEY)).toBeNull();
+    expect(
+      screen.queryByRole("button", { name: "Start over" }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("does not save a draft or show the restore notice on an untouched form", async () => {
+    renderForm();
+
+    await waitFor(() =>
+      expect(
+        screen.getByLabelText(/School, club, or department name/),
+      ).toHaveValue(""),
+    );
+    expect(window.localStorage.getItem(DRAFT_KEY)).toBeNull();
+    expect(
+      screen.queryByRole("button", { name: "Start over" }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("drops a call date that has gone stale in the saved draft", async () => {
+    const user = userEvent.setup();
+    window.localStorage.setItem(
+      DRAFT_KEY,
+      JSON.stringify({
+        companyName: "Draft Club",
+        preferredDate: "2020-01-03T12:00:00.000Z",
+      }),
+    );
+    renderForm();
+    await waitFor(() =>
+      expect(
+        screen.getByLabelText(/School, club, or department name/),
+      ).toHaveValue("Draft Club"),
+    );
+
+    // Typing re-saves the draft; the stale date must not come back with it.
+    await user.type(screen.getByLabelText(/Your name/), "A");
+    await waitFor(() =>
+      expect(
+        JSON.parse(window.localStorage.getItem(DRAFT_KEY)).contactName,
+      ).toBe("A"),
+    );
+    expect(
+      JSON.parse(window.localStorage.getItem(DRAFT_KEY)).preferredDate,
+    ).toBeNull();
   });
 
   it("does not restore a draft in edit mode", async () => {

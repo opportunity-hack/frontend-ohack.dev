@@ -147,6 +147,11 @@ const RUNBOOK_URL =
 // saved request is the source of truth). Dates are revived from ISO strings
 // on restore because JSON can't hold Date objects.
 const DRAFT_KEY = "ohack-hack-request-draft-v1";
+// Where the budget slider starts for each kind of host: companies usually
+// come with a budget; student and community hosts usually start at $0.
+const defaultBudgetFor = (organizationType) =>
+  organizationType === "corporate" ? 15000 : 0;
+
 const DRAFT_DATE_FIELDS = [
   "expectedHackathonDate",
   "preferredDate",
@@ -164,6 +169,15 @@ const loadDraft = () => {
       if (typeof parsed[field] === "string" && parsed[field]) {
         const date = new Date(parsed[field]);
         parsed[field] = isNaN(date.getTime()) ? null : date;
+      }
+    }
+    // Call dates are optional and only valid 7-30 days out, so one saved in
+    // an old draft may have gone stale. Drop it rather than greet a
+    // returning organizer with an error on a field they can leave blank.
+    const earliestCall = addDays(new Date(), 7);
+    for (const field of ["preferredDate", "alternateDate"]) {
+      if (parsed[field] && !isAfter(parsed[field], earliestCall)) {
+        parsed[field] = null;
       }
     }
     return parsed;
@@ -242,9 +256,9 @@ const HackathonRequestForm = ({ initialData, onSubmit, isEdit = false }) => {
       // Support & budget
       // Most hosts are students or community groups starting at $0 — the
       // slider starts there. Picking "corporate" bumps it to the usual
-      // $15,000 starting point (see handleChange); the slider still wins
-      // over the default whenever the user touches it.
-      budget: 0,
+      // $15,000 starting point (see defaultBudgetFor / handleChange); the
+      // slider still wins over the default whenever the user touches it.
+      budget: defaultBudgetFor("university"),
       donationPercentage: 20, // Default suggested donation percentage
       additionalInfo: "",
 
@@ -268,16 +282,27 @@ const HackathonRequestForm = ({ initialData, onSubmit, isEdit = false }) => {
   // draftLoaded flag stops the save effect overwriting a stored draft with
   // the empty initial state before the restore lands.
   const [draftLoaded, setDraftLoaded] = useState(false);
+  // The untouched form from the first render. An untouched form is never
+  // saved as a draft, and "Start over" goes back to it.
+  const blankFormRef = useRef(formData);
+  // True while the form is showing a restored draft, so we can say so and
+  // offer a way out (the last person on a shared lab machine may have left
+  // their details behind).
+  const [draftRestored, setDraftRestored] = useState(false);
   useEffect(() => {
     if (!isEdit && !initialData) {
       const draft = loadDraft();
-      if (draft) setFormData((prev) => ({ ...prev, ...draft }));
+      if (draft) {
+        setFormData((prev) => ({ ...prev, ...draft }));
+        setDraftRestored(true);
+      }
     }
     setDraftLoaded(true);
   }, [isEdit, initialData]);
 
   useEffect(() => {
     if (!draftLoaded || isEdit || initialData) return;
+    if (formData === blankFormRef.current) return;
     try {
       window.localStorage.setItem(DRAFT_KEY, JSON.stringify(formData));
     } catch {
@@ -288,6 +313,19 @@ const HackathonRequestForm = ({ initialData, onSubmit, isEdit = false }) => {
 
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [errors, setErrors] = useState({});
+
+  // Throw the restored draft away and go back to an empty step 1.
+  const handleStartOver = () => {
+    try {
+      window.localStorage.removeItem(DRAFT_KEY);
+    } catch {
+      // Non-fatal; the form is still reset for this visit.
+    }
+    setFormData(blankFormRef.current);
+    setErrors({});
+    setActiveStep(0);
+    setDraftRestored(false);
+  };
 
   // Anchor for step changes — scroll the form's own top into view (respecting
   // the fixed navbar via scrollMarginTop) instead of jumping to the page top.
@@ -352,14 +390,14 @@ const HackathonRequestForm = ({ initialData, onSubmit, isEdit = false }) => {
     const { name, value } = e.target;
     setFormData((prevData) => {
       const nextData = { ...prevData, [name]: value };
-      // Companies usually come with a budget; student and community hosts
-      // usually start at $0. Only bump it when the user hasn't set one yet.
+      // Follow the host type's starting budget in both directions, but only
+      // while the budget is still the previous type's default — once the
+      // user has moved the slider, their number wins.
       if (
         name === "organizationType" &&
-        value === "corporate" &&
-        prevData.budget === 0
+        prevData.budget === defaultBudgetFor(prevData.organizationType)
       ) {
-        nextData.budget = 15000;
+        nextData.budget = defaultBudgetFor(value);
       }
       return nextData;
     });
@@ -722,6 +760,24 @@ const HackathonRequestForm = ({ initialData, onSubmit, isEdit = false }) => {
           </Box>
         ) : (
           <>
+            {draftRestored && (
+              <Alert
+                severity="info"
+                sx={{ mb: 3 }}
+                action={
+                  <Button
+                    color="inherit"
+                    size="small"
+                    onClick={handleStartOver}
+                    sx={{ textTransform: "none" }}
+                  >
+                    Start over
+                  </Button>
+                }
+              >
+                We restored the draft saved on this device.
+              </Alert>
+            )}
             <Stepper
               activeStep={activeStep}
               alternativeLabel={!isMobile}
@@ -1320,6 +1376,7 @@ const HackathonRequestForm = ({ initialData, onSubmit, isEdit = false }) => {
                           handleDateChange("preferredDate", date)
                         }
                         slotProps={{
+                          field: { clearable: true },
                           textField: {
                             fullWidth: true,
                             required: false,
@@ -1346,6 +1403,7 @@ const HackathonRequestForm = ({ initialData, onSubmit, isEdit = false }) => {
                           handleDateChange("alternateDate", date)
                         }
                         slotProps={{
+                          field: { clearable: true },
                           textField: {
                             fullWidth: true,
                             margin: "normal",
