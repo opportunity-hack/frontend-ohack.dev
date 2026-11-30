@@ -7,6 +7,7 @@ import {
   rowsByEvent,
   rowsMissingFrom,
   verifyUrl,
+  visibleLetterRows,
 } from "../letterStates";
 
 describe("reason-code map", () => {
@@ -42,6 +43,28 @@ describe("letterRowState", () => {
     [null, LETTER_STATES.NOT_ELIGIBLE],
   ])("%j -> %s", (row, state) => {
     expect(letterRowState(row)).toBe(state);
+  });
+});
+
+describe("visibleLetterRows", () => {
+  it("keeps eligible, issued and revoked rows and drops the rest", () => {
+    const rows = [
+      { role: "mentor", eligible: true, letter_id: "ABCDEFGHJKMN", status: "issued" },
+      { role: "judge", eligible: false, reason: "not_selected" },
+      { role: "hacker", eligible: false, reason: "no_active_team" },
+      { role: "volunteer", eligible: true },
+      { role: "judge", eligible: false, letter_id: "ZZZZZZZZZZZZ", status: "revoked" },
+      { role: "mentor", eligible: false, reason: "event_not_ended" },
+    ];
+    expect(visibleLetterRows(rows).map((r) => `${r.role}:${r.status || "new"}`)).toEqual([
+      "mentor:issued",
+      "volunteer:new",
+      "judge:revoked",
+    ]);
+  });
+
+  it("handles a missing list", () => {
+    expect(visibleLetterRows(undefined)).toEqual([]);
   });
 });
 

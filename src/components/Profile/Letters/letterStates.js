@@ -48,6 +48,14 @@ export function letterRowState(row) {
   return LETTER_STATES.NOT_ELIGIBLE;
 }
 
+/** The rows a person sees on their profile: letters they can get, have, or
+ * had revoked. Rows they don't qualify for are left out (an application
+ * that wasn't approved, no check-in, no team) — /admin/letters lists those
+ * with the reason. */
+export function visibleLetterRows(rows) {
+  return (rows || []).filter((row) => letterRowState(row) !== LETTER_STATES.NOT_ELIGIBLE);
+}
+
 /** {event_id: [rows]} so each hackathon card can find its letters. */
 export function rowsByEvent(rows) {
   const out = {};

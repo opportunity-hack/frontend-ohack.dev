@@ -22,7 +22,7 @@ import BadgesSection from "./Sections/BadgesSection";
 import HackathonsSection from "./Sections/HackathonsSection";
 import LetterDialog from "./Letters/LetterDialog";
 import { EventLetterList, OtherEventLetters } from "./Letters/EventLetters";
-import { certificateUrlForRow, rowsByEvent, rowsMissingFrom } from "./Letters/letterStates";
+import { certificateUrlForRow, rowsByEvent, rowsMissingFrom, visibleLetterRows } from "./Letters/letterStates";
 import useMyLetters from "../../hooks/use-my-letters";
 import FeedbackSection from "./Sections/FeedbackSection";
 import HeartsRewardsTab from "./Sections/HeartsRewardsTab";
@@ -130,7 +130,7 @@ export default function Profile() {
   const [activeTab, setActiveTab] = useState(0);
   const letters = useMyLetters({ enabled: Boolean(isLoggedIn) });
   const [letterRow, setLetterRow] = useState(null);
-  const letterRows = useMemo(() => letters.data?.rows || [], [letters.data]);
+  const letterRows = useMemo(() => visibleLetterRows(letters.data?.rows), [letters.data]);
   const lettersByEvent = useMemo(() => rowsByEvent(letterRows), [letterRows]);
   const otherLetterGroups = useMemo(
     () => rowsMissingFrom(letterRows, hackathons),

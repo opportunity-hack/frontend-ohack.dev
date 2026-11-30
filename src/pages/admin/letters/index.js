@@ -406,7 +406,9 @@ const AdminLettersPage = withRequiredAuthInfo(({ userClass }) => {
       </Head>
       <Typography variant="body2" color="text.secondary" sx={{ mb: 2, maxWidth: "75ch" }}>
         People who qualify download their signed letter on their profile; nothing here approves
-        letters. Use this page to check letters look right, revoke one, or issue an exception.
+        letters. Their profile only lists letters they qualify for, so if someone can&apos;t see
+        a letter, find their row here: the Eligibility column says why. Use this page to check
+        letters look right, revoke one, or issue an exception.
       </Typography>
 
       <Box sx={{ display: "flex", flexWrap: "wrap", gap: 2, alignItems: "center", mb: 2 }}>
