@@ -36,6 +36,11 @@ async function errorBody(error) {
   return data ?? null;
 }
 
+export function asPdf(data) {
+  if (typeof Blob === "undefined" || !(data instanceof Blob)) return data;
+  return data.type === "application/pdf" ? data : new Blob([data], { type: "application/pdf" });
+}
+
 async function request(method, path, accessToken, { data, orgId, blob, fallback }) {
   try {
     const response = await axios({
@@ -49,7 +54,12 @@ async function request(method, path, accessToken, { data, orgId, blob, fallback 
         ...(orgId ? { "X-Org-Id": orgId } : {}),
       },
     });
-    return blob ? { blob: response.data, headers: response.headers || {} } : response.data;
+    // Every blob route returns a PDF. Force the type: the backend's global
+    // after_request hook used to label PDFs application/json, and an iframe
+    // then showed the raw bytes as text instead of the PDF viewer.
+    return blob
+      ? { blob: asPdf(response.data), headers: response.headers || {} }
+      : response.data;
   } catch (error) {
     const status = error?.response?.status;
     const body = await errorBody(error);
