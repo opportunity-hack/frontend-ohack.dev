@@ -1,5 +1,11 @@
 import { FONT_DISPLAY } from "../../styles/fonts";
-import React, { useState, useCallback, useMemo, useRef } from "react";
+import React, {
+  useState,
+  useEffect,
+  useCallback,
+  useMemo,
+  useRef,
+} from "react";
 import {
   TextField,
   Select,
@@ -24,7 +30,9 @@ import {
   RadioGroup,
   Radio,
   FormLabel,
+  FormHelperText,
   FormGroup,
+  Link,
   useMediaQuery,
   useTheme,
   ThemeProvider,
@@ -42,13 +50,15 @@ import EmojiEventsIcon from "@mui/icons-material/EmojiEvents";
 import PeopleIcon from "@mui/icons-material/People";
 import SchoolIcon from "@mui/icons-material/School";
 import BusinessIcon from "@mui/icons-material/Business";
-import isAfter from "date-fns/isAfter";
-import isBefore from "date-fns/isBefore";
-import addDays from "date-fns/addDays";
-import addMonths from "date-fns/addMonths";
-import isValid from "date-fns/isValid";
-import isFriday from "date-fns/isFriday";
-import format from "date-fns/format";
+import {
+  isAfter,
+  isBefore,
+  addDays,
+  addMonths,
+  isValid,
+  isFriday,
+  format,
+} from "date-fns";
 import { debounce } from "lodash";
 import * as ga from "../../lib/ga";
 
@@ -128,6 +138,65 @@ const ORG_TYPES = [
   },
 ];
 
+// The step-by-step host playbook, linked from the request page and the
+// success panel. The Runbook site's own front door is an unconfigured
+// placeholder, so link straight at the pre-work docs.
+const RUNBOOK_URL =
+  "https://opportunity-hack.github.io/Runbook/docs/Runbook/pre-work/";
+
+// Draft autosave for the create form only (never in edit mode, where the
+// saved request is the source of truth). Dates are revived from ISO strings
+// on restore because JSON can't hold Date objects.
+const DRAFT_KEY = "ohack-hack-request-draft-v1";
+// Where the budget slider starts for each kind of host: companies usually
+// come with a budget; student and community hosts usually start at $0.
+// The exception is a campus club with an annual budget from its college —
+// at ASU's Fulton Schools of Engineering that's Dean's Funding, which
+// Fulton Student Organizations like SoDA and WiCS apply for, and it
+// typically runs around $8,000.
+const COLLEGE_FUNDED_CLUB_BUDGET = 8000;
+const defaultBudgetFor = ({ organizationType, hasCollegeFunding }) => {
+  if (organizationType === "corporate") return 15000;
+  if (organizationType === "university" && hasCollegeFunding === "yes") {
+    return COLLEGE_FUNDED_CLUB_BUDGET;
+  }
+  return 0;
+};
+
+const DRAFT_DATE_FIELDS = [
+  "expectedHackathonDate",
+  "preferredDate",
+  "alternateDate",
+];
+
+const loadDraft = () => {
+  if (typeof window === "undefined") return null;
+  try {
+    const raw = window.localStorage.getItem(DRAFT_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== "object") return null;
+    for (const field of DRAFT_DATE_FIELDS) {
+      if (typeof parsed[field] === "string" && parsed[field]) {
+        const date = new Date(parsed[field]);
+        parsed[field] = isNaN(date.getTime()) ? null : date;
+      }
+    }
+    // Call dates are optional and only valid 7-30 days out, so one saved in
+    // an old draft may have gone stale. Drop it rather than greet a
+    // returning organizer with an error on a field they can leave blank.
+    const earliestCall = addDays(new Date(), 7);
+    for (const field of ["preferredDate", "alternateDate"]) {
+      if (parsed[field] && !isAfter(parsed[field], earliestCall)) {
+        parsed[field] = null;
+      }
+    }
+    return parsed;
+  } catch {
+    return null;
+  }
+};
+
 const HackathonRequestForm = ({ initialData, onSubmit, isEdit = false }) => {
   const theme = useTheme();
   const isMobile = useMediaQuery(theme.breakpoints.down("sm"));
@@ -196,7 +265,13 @@ const HackathonRequestForm = ({ initialData, onSubmit, isEdit = false }) => {
       },
 
       // Support & budget
-      budget: 15000,
+      // Most hosts are students or community groups starting at $0 — the
+      // slider starts there. Picking "corporate" bumps it to the usual
+      // $15,000 starting point (see defaultBudgetFor / handleChange); the
+      // slider still wins over the default whenever the user touches it.
+      budget: 0,
+      // University hosts only: "yes" | "no" | "unsure" | "" (not answered).
+      hasCollegeFunding: "",
       donationPercentage: 20, // Default suggested donation percentage
       additionalInfo: "",
 
@@ -212,8 +287,58 @@ const HackathonRequestForm = ({ initialData, onSubmit, isEdit = false }) => {
     severity: "success",
   });
 
+  // Set on a successful create submit; the form is replaced by a success
+  // panel with the edit link and the Runbook. Edit mode keeps the snackbar.
+  const [submittedRequestId, setSubmittedRequestId] = useState(null);
+
+  // Restore a saved draft once, on mount, then start autosaving. The
+  // draftLoaded flag stops the save effect overwriting a stored draft with
+  // the empty initial state before the restore lands.
+  const [draftLoaded, setDraftLoaded] = useState(false);
+  // The untouched form from the first render. An untouched form is never
+  // saved as a draft, and "Start over" goes back to it.
+  const blankFormRef = useRef(formData);
+  // True while the form is showing a restored draft, so we can say so and
+  // offer a way out (the last person on a shared lab machine may have left
+  // their details behind).
+  const [draftRestored, setDraftRestored] = useState(false);
+  useEffect(() => {
+    if (!isEdit && !initialData) {
+      const draft = loadDraft();
+      if (draft) {
+        setFormData((prev) => ({ ...prev, ...draft }));
+        setDraftRestored(true);
+      }
+    }
+    setDraftLoaded(true);
+  }, [isEdit, initialData]);
+
+  useEffect(() => {
+    if (!draftLoaded || isEdit || initialData) return;
+    if (formData === blankFormRef.current) return;
+    try {
+      window.localStorage.setItem(DRAFT_KEY, JSON.stringify(formData));
+    } catch {
+      // Private mode or a full store: the form still works, it just
+      // doesn't autosave.
+    }
+  }, [formData, draftLoaded, isEdit, initialData]);
+
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [errors, setErrors] = useState({});
+
+  // Throw the restored draft away and go back to an empty step 1.
+  const handleStartOver = () => {
+    try {
+      window.localStorage.removeItem(DRAFT_KEY);
+    } catch {
+      // Non-fatal; the form is still reset for this visit.
+    }
+    setFormData(blankFormRef.current);
+    setErrors({});
+    setActiveStep(0);
+    setDraftRestored(false);
+  };
 
   // Anchor for step changes — scroll the form's own top into view (respecting
   // the fixed navbar via scrollMarginTop) instead of jumping to the page top.
@@ -276,7 +401,19 @@ const HackathonRequestForm = ({ initialData, onSubmit, isEdit = false }) => {
   // Handle form field changes
   const handleChange = (e) => {
     const { name, value } = e.target;
-    setFormData((prevData) => ({ ...prevData, [name]: value }));
+    setFormData((prevData) => {
+      const nextData = { ...prevData, [name]: value };
+      // Follow the host type's starting budget in both directions, but only
+      // while the budget is still the previous type's default — once the
+      // user has moved the slider, their number wins.
+      if (
+        (name === "organizationType" || name === "hasCollegeFunding") &&
+        prevData.budget === defaultBudgetFor(prevData)
+      ) {
+        nextData.budget = defaultBudgetFor(nextData);
+      }
+      return nextData;
+    });
     trackEvent("input", "HackathonRequestForm", `${name}_changed`);
 
     // Clear specific field error when user edits
@@ -341,7 +478,9 @@ const HackathonRequestForm = ({ initialData, onSubmit, isEdit = false }) => {
 
     // Validate date selection
     if (name === "preferredDate" || name === "alternateDate") {
-      const isValidCallDate = validateCallDate(date);
+      // Call dates are optional — blank means "email me to find a time".
+      // A date that IS picked still has to be a Friday 7-30 days out.
+      const isValidCallDate = !date || validateCallDate(date);
       setErrors((prev) => ({
         ...prev,
         [name]: isValidCallDate
@@ -403,7 +542,8 @@ const HackathonRequestForm = ({ initialData, onSubmit, isEdit = false }) => {
       if (formData.hackathonTheme === "custom" && !formData.customTheme) {
         newErrors.customTheme = "Please describe your custom theme";
       }
-      if (!formData.preferredDate) newErrors.preferredDate = "Required";
+      // The call date is optional — blank means we'll email to find a time.
+      // A date that IS picked still has to be a Friday 7-30 days out.
       if (formData.preferredDate && !validateCallDate(formData.preferredDate)) {
         newErrors.preferredDate =
           "Must be a Friday at least 7 days from now and within 30 days";
@@ -493,20 +633,36 @@ const HackathonRequestForm = ({ initialData, onSubmit, isEdit = false }) => {
             ? formData.donationPercentage
             : 0,
       };
-      await onSubmit(payload);
+      const requestId = await onSubmit(payload);
       trackEvent(
         "submit",
         "HackathonRequestForm",
         isEdit ? "form_updated" : "form_submitted",
         formData.budget,
       );
-      setSnackbar({
-        open: true,
-        message: isEdit
-          ? "Your request has been updated successfully."
-          : "Thank you for your interest! We'll be in touch soon to discuss how we can make your hackathon a success.",
-        severity: "success",
-      });
+      if (isEdit) {
+        setSnackbar({
+          open: true,
+          message: "Your request has been updated successfully.",
+          severity: "success",
+        });
+      } else if (requestId) {
+        // A fresh request gets a success panel with the edit link and the
+        // Runbook instead of a snackbar that vanishes. The draft is done.
+        try {
+          window.localStorage.removeItem(DRAFT_KEY);
+        } catch {
+          // Non-fatal; the next visit just starts from a stale draft.
+        }
+        setSubmittedRequestId(requestId);
+      } else {
+        setSnackbar({
+          open: true,
+          message:
+            "Thank you for your interest! We'll be in touch soon to discuss how we can make your hackathon a success.",
+          severity: "success",
+        });
+      }
     } catch (error) {
       setSnackbar({
         open: true,
@@ -551,1308 +707,1218 @@ const HackathonRequestForm = ({ initialData, onSubmit, isEdit = false }) => {
           scrollMarginTop: "88px",
         }}
       >
-        <Stepper
-          activeStep={activeStep}
-          alternativeLabel={!isMobile}
-          orientation={isMobile ? "vertical" : "horizontal"}
-          sx={{ mb: 4 }}
-        >
-          {steps.map((label) => (
-            <Step key={label}>
-              <StepLabel>{label}</StepLabel>
-            </Step>
-          ))}
-        </Stepper>
-
-        {/* Step 1: Your Information */}
-        {activeStep === 0 && (
-          <Box>
+        {submittedRequestId ? (
+          <Box sx={{ textAlign: "center", py: 2 }}>
+            <CheckCircleIcon
+              sx={{ fontSize: 56, color: theme.palette.success.main }}
+            />
             <Typography
               variant="h5"
               component="h2"
               gutterBottom
-              sx={{ fontFamily: DISPLAY_FONT, fontWeight: 600, color: RX.ink }}
+              sx={{
+                fontFamily: DISPLAY_FONT,
+                fontWeight: 600,
+                color: RX.ink,
+                mt: 1,
+              }}
             >
-              First, who's hosting?
+              Request received — thank you!
             </Typography>
-            <Typography variant="body1" sx={{ color: RX.muted, mb: 3 }}>
-              This shapes the rest of the form so we only ask what's relevant to
-              you.
-            </Typography>
-
-            <Box
-              sx={{ mb: 1 }}
-              role="radiogroup"
-              aria-label="Organization type"
+            <Typography
+              variant="body1"
+              sx={{ color: RX.muted, maxWidth: "56ch", mx: "auto", mb: 3 }}
             >
-              <Grid container spacing={2}>
-                {ORG_TYPES.map((opt) => {
-                  const selected = formData.organizationType === opt.value;
-                  const Icon =
-                    opt.value === "university"
-                      ? SchoolIcon
-                      : opt.value === "corporate"
-                        ? BusinessIcon
-                        : PeopleIcon;
-                  return (
-                    <Grid size={{ xs: 12, sm: 4 }} key={opt.value}>
-                      <Box
-                        role="radio"
-                        aria-checked={selected}
-                        tabIndex={0}
-                        onClick={() =>
-                          handleChange({
-                            target: {
-                              name: "organizationType",
-                              value: opt.value,
-                            },
-                          })
-                        }
-                        onKeyDown={(e) => {
-                          if (e.key === "Enter" || e.key === " ") {
-                            e.preventDefault();
-                            handleChange({
-                              target: {
-                                name: "organizationType",
-                                value: opt.value,
-                              },
-                            });
-                          }
-                        }}
-                        sx={{
-                          cursor: "pointer",
-                          height: "100%",
-                          p: 2.25,
-                          borderRadius: 2,
-                          bgcolor: selected ? "#F2F5FA" : RX.surface,
-                          border: `1px solid ${selected ? RX.brand : RX.line}`,
-                          boxShadow: selected
-                            ? `inset 0 0 0 1px ${RX.brand}`
-                            : "none",
-                          transition:
-                            "border-color .18s ease, background-color .18s ease",
-                          "&:hover": { borderColor: RX.brand },
-                          "&:focus-visible": {
-                            outline: `2px solid ${RX.brand}`,
-                            outlineOffset: 2,
-                          },
-                        }}
-                      >
-                        <Icon
-                          sx={{ color: selected ? RX.brand : RX.muted, mb: 1 }}
-                        />
-                        <Typography
-                          variant="subtitle1"
-                          sx={{
-                            fontWeight: 600,
-                            color: RX.ink,
-                            lineHeight: 1.2,
-                          }}
-                        >
-                          {opt.label}
-                        </Typography>
-                        <Typography
-                          variant="body2"
-                          sx={{ color: RX.muted, mt: 0.5 }}
-                        >
-                          {opt.desc}
-                        </Typography>
-                      </Box>
-                    </Grid>
-                  );
-                })}
-              </Grid>
-            </Box>
-
-            <Grid container spacing={3} sx={{ mt: 0.5 }}>
-              <Grid size={{ xs: 12 }}>
-                <TextField
-                  fullWidth
-                  margin="normal"
-                  label={
-                    formData.organizationType === "university"
-                      ? "School, club, or department name"
-                      : "Organization name"
-                  }
-                  name="companyName"
-                  value={formData.companyName}
-                  onChange={handleChange}
-                  error={!!errors.companyName}
-                  helperText={errors.companyName}
-                  required
-                />
-              </Grid>
-
-              <Grid size={{ xs: 12, sm: 6 }}>
-                <TextField
-                  fullWidth
-                  margin="normal"
-                  label="Your name"
-                  name="contactName"
-                  value={formData.contactName}
-                  onChange={handleChange}
-                  error={!!errors.contactName}
-                  helperText={errors.contactName}
-                  required
-                />
-              </Grid>
-
-              <Grid size={{ xs: 12, sm: 6 }}>
-                <TextField
-                  fullWidth
-                  margin="normal"
-                  label="Email"
-                  name="contactEmail"
-                  type="email"
-                  value={formData.contactEmail}
-                  onChange={handleChange}
-                  error={!!errors.contactEmail}
-                  helperText={errors.contactEmail}
-                  required
-                />
-              </Grid>
-
-              <Grid size={{ xs: 12 }}>
-                <TextField
-                  fullWidth
-                  margin="normal"
-                  label="Phone (optional)"
-                  name="contactPhone"
-                  value={formData.contactPhone}
-                  onChange={handleChange}
-                  error={!!errors.contactPhone}
-                  helperText={
-                    errors.contactPhone ||
-                    "We'll usually reach out by email first."
-                  }
-                />
-              </Grid>
-            </Grid>
+              We&apos;ll reach out within 3-5 business days to schedule a call,
+              and your confirmation email is on its way.
+            </Typography>
+            <Typography
+              variant="body1"
+              sx={{ fontWeight: 600, color: RX.ink, mb: 1 }}
+            >
+              While you wait:
+            </Typography>
+            <Typography
+              variant="body1"
+              sx={{ color: RX.muted, maxWidth: "56ch", mx: "auto", mb: 3 }}
+            >
+              Read the{" "}
+              <Link href={RUNBOOK_URL} target="_blank" rel="noreferrer">
+                host playbook
+              </Link>{" "}
+              to see what running one actually takes, check the{" "}
+              <Link href="/about/judges#judging-criteria">judging rubric</Link>{" "}
+              your teams will be scored on, and join the{" "}
+              <Link
+                href="https://ohack.dev/signup"
+                target="_blank"
+                rel="noreferrer"
+              >
+                Slack community
+              </Link>{" "}
+              to meet other organizers.
+            </Typography>
+            <Button
+              variant="contained"
+              disableElevation
+              href={`/hack/request/${submittedRequestId}`}
+              sx={{
+                textTransform: "none",
+                fontWeight: 600,
+                borderRadius: "5px",
+              }}
+            >
+              Edit your request
+            </Button>
           </Box>
-        )}
-
-        {/* Step 2: Event Details */}
-        {activeStep === 1 && (
-          <Box>
-            <Typography
-              variant="h5"
-              component="h2"
-              gutterBottom
-              sx={{ fontFamily: DISPLAY_FONT, fontWeight: 600, color: RX.ink }}
+        ) : (
+          <>
+            {draftRestored && (
+              <Alert
+                severity="info"
+                sx={{ mb: 3 }}
+                action={
+                  <Button
+                    color="inherit"
+                    size="small"
+                    onClick={handleStartOver}
+                    sx={{ textTransform: "none" }}
+                  >
+                    Start over
+                  </Button>
+                }
+              >
+                We restored the draft saved on this device.
+              </Alert>
+            )}
+            <Stepper
+              activeStep={activeStep}
+              alternativeLabel={!isMobile}
+              orientation={isMobile ? "vertical" : "horizontal"}
+              sx={{ mb: 4 }}
             >
-              Event Details
-            </Typography>
+              {steps.map((label) => (
+                <Step key={label}>
+                  <StepLabel>{label}</StepLabel>
+                </Step>
+              ))}
+            </Stepper>
 
-            <Grid container spacing={3}>
-              <Grid size={{ xs: 12, sm: 6 }}>
-                <FormControl fullWidth margin="normal">
-                  <InputLabel id="employee-count-label">
-                    Expected Participant Count
-                  </InputLabel>
-                  <Select
-                    labelId="employee-count-label"
-                    name="employeeCount"
-                    value={formData.employeeCount}
-                    onChange={handleChange}
-                    label="Expected Participant Count"
-                    error={!!errors.employeeCount}
-                    required
-                  >
-                    <MenuItem value="25">Up to ~25 participants</MenuItem>
-                    <MenuItem value="50">~50 participants</MenuItem>
-                    <MenuItem value="100">~100 participants</MenuItem>
-                    <MenuItem value="200">~200 participants</MenuItem>
-                    <MenuItem value="300">~300 participants</MenuItem>
-                    <MenuItem value="500">~500 participants</MenuItem>
-                    <MenuItem value="1000+">1000+ participants</MenuItem>
-                  </Select>
-                  {errors.employeeCount && (
-                    <Typography
-                      color="error"
-                      variant="body2"
-                      sx={{ mt: 1, fontWeight: 600 }}
-                    >
-                      {errors.employeeCount}
-                    </Typography>
-                  )}
-                </FormControl>
-              </Grid>
-
-              <Grid size={{ xs: 12 }}>
-                <FormControl
-                  component="fieldset"
-                  fullWidth
-                  margin="normal"
-                  error={!!errors.participantType}
-                >
-                  <FormLabel component="legend">
-                    Who will participate in your hackathon?
-                  </FormLabel>
-                  <Typography
-                    variant="body1"
-                    color="textSecondary"
-                    sx={{ mb: 2, fontWeight: 500 }}
-                  >
-                    Select all that apply
-                  </Typography>
-                  <FormGroup row>
-                    {/* Show internal staff option only for corporate organizations */}
-                    {formData.organizationType === "corporate" && (
-                      <FormControlLabel
-                        control={
-                          <Checkbox
-                            checked={formData.participantType.includes(
-                              "internal-staff",
-                            )}
-                            onChange={() =>
-                              handleMultiSelectChange({
-                                target: {
-                                  name: "participantType",
-                                  value: "internal-staff",
-                                },
-                              })
-                            }
-                          />
-                        }
-                        label="Internal staff (software engineers, product managers, designers)"
-                      />
-                    )}
-
-                    {/* Show students option for all organization types, with customized label based on type */}
-                    <FormControlLabel
-                      control={
-                        <Checkbox
-                          checked={formData.participantType.includes(
-                            "students",
-                          )}
-                          onChange={() =>
-                            handleMultiSelectChange({
-                              target: {
-                                name: "participantType",
-                                value: "students",
-                              },
-                            })
-                          }
-                        />
-                      }
-                      label={
-                        formData.organizationType === "university"
-                          ? "Students from your institution"
-                          : "Students from local universities"
-                      }
-                    />
-
-                    {/* Show faculty option only for universities */}
-                    {formData.organizationType === "university" && (
-                      <FormControlLabel
-                        control={
-                          <Checkbox
-                            checked={formData.participantType.includes(
-                              "faculty",
-                            )}
-                            onChange={() =>
-                              handleMultiSelectChange({
-                                target: {
-                                  name: "participantType",
-                                  value: "faculty",
-                                },
-                              })
-                            }
-                          />
-                        }
-                        label="Faculty and staff members"
-                      />
-                    )}
-
-                    {/* Show community members for community organizations */}
-                    {formData.organizationType === "community" && (
-                      <FormControlLabel
-                        control={
-                          <Checkbox
-                            checked={formData.participantType.includes(
-                              "community-members",
-                            )}
-                            onChange={() =>
-                              handleMultiSelectChange({
-                                target: {
-                                  name: "participantType",
-                                  value: "community-members",
-                                },
-                              })
-                            }
-                          />
-                        }
-                        label="Community group members"
-                      />
-                    )}
-
-                    {/* Industry professionals option for all organizations */}
-                    <FormControlLabel
-                      control={
-                        <Checkbox
-                          checked={formData.participantType.includes(
-                            "industry-professionals",
-                          )}
-                          onChange={() =>
-                            handleMultiSelectChange({
-                              target: {
-                                name: "participantType",
-                                value: "industry-professionals",
-                              },
-                            })
-                          }
-                        />
-                      }
-                      label="Industry professionals from the area"
-                    />
-                  </FormGroup>
-                  {errors.participantType && (
-                    <Typography
-                      color="error"
-                      variant="body2"
-                      sx={{ mt: 1, fontWeight: 600 }}
-                    >
-                      {errors.participantType}
-                    </Typography>
-                  )}
-                </FormControl>
-              </Grid>
-
-              <Grid size={{ xs: 12, sm: 6 }}>
-                <FormControl fullWidth margin="normal">
-                  <FormLabel id="event-format-label">Event Format</FormLabel>
-                  <RadioGroup
-                    row
-                    aria-labelledby="event-format-label"
-                    name="eventFormat"
-                    value={formData.eventFormat}
-                    onChange={handleChange}
-                  >
-                    <FormControlLabel
-                      value="in-person"
-                      control={<Radio />}
-                      label="In-Person"
-                    />
-                    <FormControlLabel
-                      value="virtual"
-                      control={<Radio />}
-                      label="Virtual"
-                    />
-                    <FormControlLabel
-                      value="hybrid"
-                      control={<Radio />}
-                      label={
-                        <Box sx={{ display: "flex", alignItems: "center" }}>
-                          <Typography sx={{ mr: 0.5 }}>Hybrid</Typography>
-                          <Tooltip
-                            title="Based on our experience, hybrid events can be challenging to manage. We recommend choosing either in-person or virtual for the best participant experience."
-                            placement="top"
-                          >
-                            <InfoIcon fontSize="small" color="warning" />
-                          </Tooltip>
-                        </Box>
-                      }
-                    />
-                  </RadioGroup>
-                  {errors.eventFormat && (
-                    <Typography
-                      color="error"
-                      variant="body2"
-                      sx={{ mt: 1, fontWeight: 600 }}
-                    >
-                      {errors.eventFormat}
-                    </Typography>
-                  )}
-                  {formData.eventFormat === "hybrid" && (
-                    <Alert severity="warning" sx={{ mt: 2 }}>
-                      <Typography variant="body2" sx={{ fontWeight: 500 }}>
-                        Hybrid events require additional coordination and
-                        resources. We recommend choosing either in-person or
-                        virtual for optimal engagement.
-                      </Typography>
-                    </Alert>
-                  )}
-                </FormControl>
-              </Grid>
-
-              <Grid size={{ xs: 12 }}>
-                <FormControl fullWidth component="fieldset" margin="normal">
-                  <FormLabel component="legend">
-                    What theme or focus would you like for your hackathon?
-                  </FormLabel>
-                  <RadioGroup
-                    row
-                    name="hackathonTheme"
-                    value={formData.hackathonTheme}
-                    onChange={handleChange}
-                  >
-                    <FormControlLabel
-                      value="social-impact"
-                      control={<Radio />}
-                      label="Social Impact (projects for nonprofits)"
-                    />
-
-                    {/* API/Product integration only for corporate */}
-                    {formData.organizationType === "corporate" && (
-                      <FormControlLabel
-                        value="api-integration"
-                        control={<Radio />}
-                        label="API/Product Integration (incorporating your company's products)"
-                      />
-                    )}
-
-                    {/* Internal products only for corporate */}
-                    {formData.organizationType === "corporate" && (
-                      <FormControlLabel
-                        value="internal-products"
-                        control={<Radio />}
-                        label="Internal Products/Tools Improvement"
-                      />
-                    )}
-
-                    {/* Educational option for universities */}
-                    {formData.organizationType === "university" && (
-                      <FormControlLabel
-                        value="educational"
-                        control={<Radio />}
-                        label="Educational (curriculum-aligned projects)"
-                      />
-                    )}
-
-                    {/* Local impact for community groups */}
-                    {formData.organizationType === "community" && (
-                      <FormControlLabel
-                        value="local-impact"
-                        control={<Radio />}
-                        label="Local Community Impact"
-                      />
-                    )}
-
-                    <FormControlLabel
-                      value="custom"
-                      control={<Radio />}
-                      label="Custom Theme"
-                    />
-                  </RadioGroup>
-                  {errors.hackathonTheme && (
-                    <Typography
-                      color="error"
-                      variant="body2"
-                      sx={{ mt: 1, fontWeight: 600 }}
-                    >
-                      {errors.hackathonTheme}
-                    </Typography>
-                  )}
-                </FormControl>
-
-                {formData.hackathonTheme === "custom" && (
-                  <TextField
-                    fullWidth
-                    margin="normal"
-                    label="Describe your custom theme"
-                    name="customTheme"
-                    value={formData.customTheme}
-                    onChange={handleChange}
-                    placeholder="E.g., 'AI for Social Good', 'Climate Tech Solutions', etc."
-                    error={!!errors.customTheme}
-                    helperText={errors.customTheme}
-                  />
-                )}
-              </Grid>
-
-              <Grid size={{ xs: 12 }}>
-                <Typography variant="h6" sx={{ mt: 3, mb: 2 }}>
-                  When would you like to host your hackathon?
-                </Typography>
-                <Alert severity="info" sx={{ mb: 3 }}>
-                  <Typography variant="body1" sx={{ fontWeight: 500 }}>
-                    💡 We recommend planning at least 2 months in advance to
-                    ensure a successful event with proper preparation.
-                  </Typography>
-                </Alert>
-
-                <LocalizationProvider dateAdapter={AdapterDateFns}>
-                  <DatePicker
-                    label="Expected Hackathon Date"
-                    value={formData.expectedHackathonDate}
-                    onChange={(date) =>
-                      handleDateChange("expectedHackathonDate", date)
-                    }
-                    slotProps={{
-                      textField: {
-                        fullWidth: true,
-                        required: true,
-                        margin: "normal",
-                        error: !!errors.expectedHackathonDate,
-                        helperText:
-                          errors.expectedHackathonDate ||
-                          "Plan for at least 2 months of preparation time",
-                      },
-                    }}
-                    minDate={addMonths(new Date(), 2)}
-                  />
-                </LocalizationProvider>
-              </Grid>
-
-              <Grid size={{ xs: 12 }}>
+            {/* Step 1: Your Information */}
+            {activeStep === 0 && (
+              <Box>
                 <Typography
-                  variant="h6"
+                  variant="h5"
+                  component="h2"
+                  gutterBottom
                   sx={{
-                    mt: 4,
-                    mb: 2,
                     fontFamily: DISPLAY_FONT,
                     fontWeight: 600,
+                    color: RX.ink,
                   }}
                 >
-                  Schedule a Planning Call
+                  First, who's hosting?
                 </Typography>
+                <Typography variant="body1" sx={{ color: RX.muted, mb: 3 }}>
+                  This shapes the rest of the form so we only ask what's
+                  relevant to you.
+                </Typography>
+
                 <Box
-                  sx={{
-                    mb: 3,
-                    p: 2,
-                    bgcolor: RX.surface2,
-                    borderRadius: 2,
-                    border: `1px solid ${RX.line}`,
-                  }}
+                  sx={{ mb: 1 }}
+                  role="radiogroup"
+                  aria-label="Organization type"
                 >
-                  <Typography
-                    variant="body1"
-                    sx={{ fontWeight: 500, color: RX.ink }}
-                  >
-                    📞 Pick a Friday that works for an initial planning call.
-                    We'll confirm the details after reviewing your request — and
-                    if none of these dates work, we'll find another time
-                    together.
-                  </Typography>
-                </Box>
-              </Grid>
-
-              <Grid size={{ xs: 12, sm: 6 }}>
-                <LocalizationProvider dateAdapter={AdapterDateFns}>
-                  <DatePicker
-                    label="Preferred Call Date (Friday)"
-                    value={formData.preferredDate}
-                    onChange={(date) => handleDateChange("preferredDate", date)}
-                    slotProps={{
-                      textField: {
-                        fullWidth: true,
-                        required: true,
-                        margin: "normal",
-                        error: !!errors.preferredDate,
-                        helperText: errors.preferredDate,
-                      },
-                    }}
-                    shouldDisableDate={(date) => !isFriday(date)}
-                    minDate={addDays(new Date(), 7)}
-                    maxDate={addDays(new Date(), 30)}
-                  />
-                </LocalizationProvider>
-              </Grid>
-
-              <Grid size={{ xs: 12, sm: 6 }}>
-                <LocalizationProvider dateAdapter={AdapterDateFns}>
-                  <DatePicker
-                    label="Alternate Call Date (Friday)"
-                    value={formData.alternateDate}
-                    onChange={(date) => handleDateChange("alternateDate", date)}
-                    slotProps={{
-                      textField: {
-                        fullWidth: true,
-                        margin: "normal",
-                        error: !!errors.alternateDate,
-                        helperText: errors.alternateDate,
-                      },
-                    }}
-                    shouldDisableDate={(date) => !isFriday(date)}
-                    minDate={addDays(new Date(), 7)}
-                    maxDate={addDays(new Date(), 30)}
-                  />
-                </LocalizationProvider>
-              </Grid>
-
-              <Grid size={{ xs: 12 }}>
-                <TextField
-                  fullWidth
-                  margin="normal"
-                  label="Location (City, State/Province, Country)"
-                  name="location"
-                  value={formData.location}
-                  onChange={handleChange}
-                  error={!!errors.location}
-                  helperText={errors.location}
-                  required
-                />
-              </Grid>
-            </Grid>
-          </Box>
-        )}
-
-        {/* Step 3: Nonprofit Engagement */}
-        {activeStep === 2 && (
-          <Box>
-            <Typography
-              variant="h5"
-              component="h2"
-              gutterBottom
-              sx={{ fontFamily: DISPLAY_FONT, fontWeight: 600, color: RX.ink }}
-            >
-              {["internal-products", "api-integration"].includes(
-                formData.hackathonTheme,
-              ) && formData.organizationType === "corporate"
-                ? "Internal Focus & Engagement"
-                : formData.hackathonTheme === "educational" &&
-                    formData.organizationType === "university"
-                  ? "Educational Focus & Engagement"
-                  : "Nonprofit Engagement"}
-            </Typography>
-
-            {formData.hackathonTheme === "internal-products" &&
-              formData.organizationType === "corporate" && (
-                <Paper
-                  elevation={0}
-                  sx={{
-                    p: 3,
-                    mb: 4,
-                    bgcolor: theme.palette.info.light + "30",
-                    border: `1px solid ${theme.palette.info.light}`,
-                    borderRadius: 2,
-                  }}
-                >
-                  <Box sx={{ display: "flex", alignItems: "flex-start" }}>
-                    <InfoIcon
-                      sx={{ color: theme.palette.info.main, mr: 2, mt: 0.5 }}
-                    />
-                    <Typography variant="body1">
-                      You've selected an internal product-focused hackathon.
-                      While this won't directly involve nonprofits, we can still
-                      help you organize an effective event that drives
-                      innovation within your organization.
-                    </Typography>
-                  </Box>
-                </Paper>
-              )}
-
-            {formData.hackathonTheme === "api-integration" &&
-              formData.organizationType === "corporate" && (
-                <Paper
-                  elevation={0}
-                  sx={{
-                    p: 3,
-                    mb: 4,
-                    bgcolor: theme.palette.info.light + "30",
-                    border: `1px solid ${theme.palette.info.light}`,
-                    borderRadius: 2,
-                  }}
-                >
-                  <Box sx={{ display: "flex", alignItems: "flex-start" }}>
-                    <InfoIcon
-                      sx={{ color: theme.palette.info.main, mr: 2, mt: 0.5 }}
-                    />
-                    <Typography variant="body1">
-                      You've selected an API/Product integration hackathon. You
-                      can choose to work with nonprofits who might benefit from
-                      your products, or focus on developers building with your
-                      APIs.
-                    </Typography>
-                  </Box>
-                </Paper>
-              )}
-
-            {formData.hackathonTheme === "educational" &&
-              formData.organizationType === "university" && (
-                <Paper
-                  elevation={0}
-                  sx={{
-                    p: 3,
-                    mb: 4,
-                    bgcolor: theme.palette.info.light + "30",
-                    border: `1px solid ${theme.palette.info.light}`,
-                    borderRadius: 2,
-                  }}
-                >
-                  <Box sx={{ display: "flex", alignItems: "flex-start" }}>
-                    <InfoIcon
-                      sx={{ color: theme.palette.info.main, mr: 2, mt: 0.5 }}
-                    />
-                    <Typography variant="body1">
-                      You've selected an educational hackathon. This can be
-                      aligned with curriculum goals while still supporting
-                      nonprofits, or can focus entirely on educational outcomes.
-                    </Typography>
-                  </Box>
-                </Paper>
-              )}
-
-            {!(
-              ["internal-products"].includes(formData.hackathonTheme) &&
-              formData.organizationType === "corporate"
-            ) ? (
-              <>
-                <Box sx={{ mb: 4 }}>
-                  <FormControl fullWidth component="fieldset" margin="normal">
-                    <FormLabel component="legend">
-                      Do you already have nonprofits/NGOs identified for this
-                      hackathon?
-                    </FormLabel>
-                    <RadioGroup
-                      row
-                      name="hasNonprofitList"
-                      value={formData.hasNonprofitList}
-                      onChange={handleChange}
-                    >
-                      <FormControlLabel
-                        value="yes"
-                        control={<Radio />}
-                        label="Yes, we have a complete list"
-                      />
-                      <FormControlLabel
-                        value="partial"
-                        control={<Radio />}
-                        label="We have some identified"
-                      />
-                      <FormControlLabel
-                        value="no"
-                        control={<Radio />}
-                        label="No, we need help"
-                      />
-                    </RadioGroup>
-                    {errors.hasNonprofitList && (
-                      <Typography
-                        color="error"
-                        variant="body2"
-                        sx={{ mt: 1, fontWeight: 600 }}
-                      >
-                        {errors.hasNonprofitList}
-                      </Typography>
-                    )}
-                  </FormControl>
-
-                  {(formData.hasNonprofitList === "yes" ||
-                    formData.hasNonprofitList === "partial") && (
-                    <>
-                      <TextField
-                        fullWidth
-                        margin="normal"
-                        label="Please list the nonprofits/NGOs you're considering"
-                        name="nonprofitDetails"
-                        multiline
-                        rows={3}
-                        value={formData.nonprofitDetails}
-                        onChange={handleChange}
-                        placeholder="Please provide the names of the nonprofits/NGOs you're planning to work with"
-                      />
-
-                      <FormControl
-                        fullWidth
-                        component="fieldset"
-                        margin="normal"
-                        sx={{ mt: 2 }}
-                      >
-                        <FormLabel component="legend">
-                          Have you worked with these nonprofits/NGOs before?
-                        </FormLabel>
-                        <RadioGroup
-                          row
-                          name="hasWorkedWithNonprofitsBefore"
-                          value={formData.hasWorkedWithNonprofitsBefore}
-                          onChange={handleChange}
-                        >
-                          <FormControlLabel
-                            value="yes"
-                            control={<Radio />}
-                            label="Yes"
-                          />
-                          <FormControlLabel
-                            value="no"
-                            control={<Radio />}
-                            label="No, this would be our first collaboration"
-                          />
-                        </RadioGroup>
-                      </FormControl>
-                    </>
-                  )}
+                  <Grid container spacing={2}>
+                    {ORG_TYPES.map((opt) => {
+                      const selected = formData.organizationType === opt.value;
+                      const Icon =
+                        opt.value === "university"
+                          ? SchoolIcon
+                          : opt.value === "corporate"
+                            ? BusinessIcon
+                            : PeopleIcon;
+                      return (
+                        <Grid size={{ xs: 12, sm: 4 }} key={opt.value}>
+                          <Box
+                            role="radio"
+                            aria-checked={selected}
+                            tabIndex={0}
+                            onClick={() =>
+                              handleChange({
+                                target: {
+                                  name: "organizationType",
+                                  value: opt.value,
+                                },
+                              })
+                            }
+                            onKeyDown={(e) => {
+                              if (e.key === "Enter" || e.key === " ") {
+                                e.preventDefault();
+                                handleChange({
+                                  target: {
+                                    name: "organizationType",
+                                    value: opt.value,
+                                  },
+                                });
+                              }
+                            }}
+                            sx={{
+                              cursor: "pointer",
+                              height: "100%",
+                              p: 2.25,
+                              borderRadius: 2,
+                              bgcolor: selected ? "#F2F5FA" : RX.surface,
+                              border: `1px solid ${selected ? RX.brand : RX.line}`,
+                              boxShadow: selected
+                                ? `inset 0 0 0 1px ${RX.brand}`
+                                : "none",
+                              transition:
+                                "border-color .18s ease, background-color .18s ease",
+                              "&:hover": { borderColor: RX.brand },
+                              "&:focus-visible": {
+                                outline: `2px solid ${RX.brand}`,
+                                outlineOffset: 2,
+                              },
+                            }}
+                          >
+                            <Icon
+                              sx={{
+                                color: selected ? RX.brand : RX.muted,
+                                mb: 1,
+                              }}
+                            />
+                            <Typography
+                              variant="subtitle1"
+                              sx={{
+                                fontWeight: 600,
+                                color: RX.ink,
+                                lineHeight: 1.2,
+                              }}
+                            >
+                              {opt.label}
+                            </Typography>
+                            <Typography
+                              variant="body2"
+                              sx={{ color: RX.muted, mt: 0.5 }}
+                            >
+                              {opt.desc}
+                            </Typography>
+                          </Box>
+                        </Grid>
+                      );
+                    })}
+                  </Grid>
                 </Box>
 
-                <Box sx={{ mb: 4 }}>
-                  {formData.hasNonprofitList !== "yes" && (
-                    <FormControl
-                      component="fieldset"
+                <Grid container spacing={3} sx={{ mt: 0.5 }}>
+                  <Grid size={{ xs: 12 }}>
+                    <TextField
                       fullWidth
                       margin="normal"
-                      error={!!errors.nonprofitSource}
-                    >
-                      <FormLabel component="legend">
-                        How would you like to source{" "}
-                        {formData.hasNonprofitList === "partial"
-                          ? "additional "
-                          : ""}
-                        nonprofits for your hackathon?
-                      </FormLabel>
-                      <FormGroup>
-                        {formData.hasNonprofitList !== "partial" && (
-                          <FormControlLabel
-                            control={
-                              <Checkbox
-                                checked={formData.nonprofitSource.includes(
-                                  "own-list",
-                                )}
-                                onChange={() =>
-                                  handleMultiSelectChange({
-                                    target: {
-                                      name: "nonprofitSource",
-                                      value: "own-list",
-                                    },
-                                  })
-                                }
-                              />
-                            }
-                            label="We'll provide our own nonprofit partners"
-                          />
-                        )}
-                        <FormControlLabel
-                          control={
-                            <Checkbox
-                              checked={formData.nonprofitSource.includes(
-                                "ohack-support",
-                              )}
-                              onChange={() =>
-                                handleMultiSelectChange({
-                                  target: {
-                                    name: "nonprofitSource",
-                                    value: "ohack-support",
-                                  },
-                                })
-                              }
-                            />
-                          }
-                          label="We'd like Opportunity Hack to help identify nonprofits"
-                        />
-                        <FormControlLabel
-                          control={
-                            <Checkbox
-                              checked={formData.nonprofitSource.includes(
-                                "open-call",
-                              )}
-                              onChange={() =>
-                                handleMultiSelectChange({
-                                  target: {
-                                    name: "nonprofitSource",
-                                    value: "open-call",
-                                  },
-                                })
-                              }
-                            />
-                          }
-                          label="We'd like to do an open call for nonprofit applications"
-                        />
-                      </FormGroup>
-                      {errors.nonprofitSource && (
+                      label={
+                        formData.organizationType === "university"
+                          ? "School, club, or department name"
+                          : "Organization name"
+                      }
+                      name="companyName"
+                      value={formData.companyName}
+                      onChange={handleChange}
+                      error={!!errors.companyName}
+                      helperText={errors.companyName}
+                      required
+                    />
+                  </Grid>
+
+                  <Grid size={{ xs: 12, sm: 6 }}>
+                    <TextField
+                      fullWidth
+                      margin="normal"
+                      label="Your name"
+                      name="contactName"
+                      value={formData.contactName}
+                      onChange={handleChange}
+                      error={!!errors.contactName}
+                      helperText={errors.contactName}
+                      required
+                    />
+                  </Grid>
+
+                  <Grid size={{ xs: 12, sm: 6 }}>
+                    <TextField
+                      fullWidth
+                      margin="normal"
+                      label="Email"
+                      name="contactEmail"
+                      type="email"
+                      value={formData.contactEmail}
+                      onChange={handleChange}
+                      error={!!errors.contactEmail}
+                      helperText={errors.contactEmail}
+                      required
+                    />
+                  </Grid>
+
+                  <Grid size={{ xs: 12 }}>
+                    <TextField
+                      fullWidth
+                      margin="normal"
+                      label="Phone (optional)"
+                      name="contactPhone"
+                      value={formData.contactPhone}
+                      onChange={handleChange}
+                      error={!!errors.contactPhone}
+                      helperText={
+                        errors.contactPhone ||
+                        "We'll usually reach out by email first."
+                      }
+                    />
+                  </Grid>
+                </Grid>
+              </Box>
+            )}
+
+            {/* Step 2: Event Details */}
+            {activeStep === 1 && (
+              <Box>
+                <Typography
+                  variant="h5"
+                  component="h2"
+                  gutterBottom
+                  sx={{
+                    fontFamily: DISPLAY_FONT,
+                    fontWeight: 600,
+                    color: RX.ink,
+                  }}
+                >
+                  Event Details
+                </Typography>
+
+                <Grid container spacing={3}>
+                  <Grid size={{ xs: 12, sm: 6 }}>
+                    <FormControl fullWidth margin="normal">
+                      <InputLabel id="employee-count-label">
+                        Expected Participant Count
+                      </InputLabel>
+                      <Select
+                        labelId="employee-count-label"
+                        name="employeeCount"
+                        value={formData.employeeCount}
+                        onChange={handleChange}
+                        label="Expected Participant Count"
+                        error={!!errors.employeeCount}
+                        required
+                      >
+                        <MenuItem value="25">Up to ~25 participants</MenuItem>
+                        <MenuItem value="50">~50 participants</MenuItem>
+                        <MenuItem value="100">~100 participants</MenuItem>
+                        <MenuItem value="200">~200 participants</MenuItem>
+                        <MenuItem value="300">~300 participants</MenuItem>
+                        <MenuItem value="500">~500 participants</MenuItem>
+                        <MenuItem value="1000+">1000+ participants</MenuItem>
+                      </Select>
+                      {errors.employeeCount && (
                         <Typography
                           color="error"
                           variant="body2"
                           sx={{ mt: 1, fontWeight: 600 }}
                         >
-                          {errors.nonprofitSource}
+                          {errors.employeeCount}
                         </Typography>
                       )}
                     </FormControl>
-                  )}
-                </Box>
+                  </Grid>
 
-                <Box>
-                  <FormControl fullWidth component="fieldset" margin="normal">
-                    <FormLabel component="legend">
-                      Preferred Nonprofit Location
-                    </FormLabel>
-                    <RadioGroup
-                      name="preferredNonprofitLocation"
-                      value={formData.preferredNonprofitLocation}
-                      onChange={handleChange}
+                  <Grid size={{ xs: 12 }}>
+                    <FormControl
+                      component="fieldset"
+                      fullWidth
+                      margin="normal"
+                      error={!!errors.participantType}
                     >
-                      <FormControlLabel
-                        value="local"
-                        control={<Radio />}
-                        label="Local to our event location"
-                      />
-                      <FormControlLabel
-                        value="global"
-                        control={<Radio />}
-                        label="Global nonprofits welcome"
-                      />
-                      <FormControlLabel
-                        value="specific-region"
-                        control={<Radio />}
-                        label="From a specific region"
-                      />
-                    </RadioGroup>
-                    {errors.preferredNonprofitLocation && (
+                      <FormLabel component="legend">
+                        Who will participate in your hackathon?
+                      </FormLabel>
                       <Typography
-                        color="error"
-                        variant="body2"
-                        sx={{ mt: 1, fontWeight: 600 }}
+                        variant="body1"
+                        color="textSecondary"
+                        sx={{ mb: 2, fontWeight: 500 }}
                       >
-                        {errors.preferredNonprofitLocation}
+                        Select all that apply
                       </Typography>
-                    )}
-                  </FormControl>
+                      <FormGroup row>
+                        {/* Show internal staff option only for corporate organizations */}
+                        {formData.organizationType === "corporate" && (
+                          <FormControlLabel
+                            control={
+                              <Checkbox
+                                checked={formData.participantType.includes(
+                                  "internal-staff",
+                                )}
+                                onChange={() =>
+                                  handleMultiSelectChange({
+                                    target: {
+                                      name: "participantType",
+                                      value: "internal-staff",
+                                    },
+                                  })
+                                }
+                              />
+                            }
+                            label="Internal staff (software engineers, product managers, designers)"
+                          />
+                        )}
 
-                  {formData.preferredNonprofitLocation ===
-                    "specific-region" && (
+                        {/* Show students option for all organization types, with customized label based on type */}
+                        <FormControlLabel
+                          control={
+                            <Checkbox
+                              checked={formData.participantType.includes(
+                                "students",
+                              )}
+                              onChange={() =>
+                                handleMultiSelectChange({
+                                  target: {
+                                    name: "participantType",
+                                    value: "students",
+                                  },
+                                })
+                              }
+                            />
+                          }
+                          label={
+                            formData.organizationType === "university"
+                              ? "Students from your institution"
+                              : "Students from local universities"
+                          }
+                        />
+
+                        {/* Show faculty option only for universities */}
+                        {formData.organizationType === "university" && (
+                          <FormControlLabel
+                            control={
+                              <Checkbox
+                                checked={formData.participantType.includes(
+                                  "faculty",
+                                )}
+                                onChange={() =>
+                                  handleMultiSelectChange({
+                                    target: {
+                                      name: "participantType",
+                                      value: "faculty",
+                                    },
+                                  })
+                                }
+                              />
+                            }
+                            label="Faculty and staff members"
+                          />
+                        )}
+
+                        {/* Show community members for community organizations */}
+                        {formData.organizationType === "community" && (
+                          <FormControlLabel
+                            control={
+                              <Checkbox
+                                checked={formData.participantType.includes(
+                                  "community-members",
+                                )}
+                                onChange={() =>
+                                  handleMultiSelectChange({
+                                    target: {
+                                      name: "participantType",
+                                      value: "community-members",
+                                    },
+                                  })
+                                }
+                              />
+                            }
+                            label="Community group members"
+                          />
+                        )}
+
+                        {/* Industry professionals option for all organizations */}
+                        <FormControlLabel
+                          control={
+                            <Checkbox
+                              checked={formData.participantType.includes(
+                                "industry-professionals",
+                              )}
+                              onChange={() =>
+                                handleMultiSelectChange({
+                                  target: {
+                                    name: "participantType",
+                                    value: "industry-professionals",
+                                  },
+                                })
+                              }
+                            />
+                          }
+                          label="Industry professionals from the area"
+                        />
+                      </FormGroup>
+                      {errors.participantType && (
+                        <Typography
+                          color="error"
+                          variant="body2"
+                          sx={{ mt: 1, fontWeight: 600 }}
+                        >
+                          {errors.participantType}
+                        </Typography>
+                      )}
+                    </FormControl>
+                  </Grid>
+
+                  <Grid size={{ xs: 12, sm: 6 }}>
+                    <FormControl fullWidth margin="normal">
+                      <FormLabel id="event-format-label">
+                        Event Format
+                      </FormLabel>
+                      <RadioGroup
+                        row
+                        aria-labelledby="event-format-label"
+                        name="eventFormat"
+                        value={formData.eventFormat}
+                        onChange={handleChange}
+                      >
+                        <FormControlLabel
+                          value="in-person"
+                          control={<Radio />}
+                          label="In-Person"
+                        />
+                        <FormControlLabel
+                          value="virtual"
+                          control={<Radio />}
+                          label="Virtual"
+                        />
+                        <FormControlLabel
+                          value="hybrid"
+                          control={<Radio />}
+                          label={
+                            <Box sx={{ display: "flex", alignItems: "center" }}>
+                              <Typography sx={{ mr: 0.5 }}>Hybrid</Typography>
+                              <Tooltip
+                                title="Based on our experience, hybrid events can be challenging to manage. We recommend choosing either in-person or virtual for the best participant experience."
+                                placement="top"
+                              >
+                                <InfoIcon fontSize="small" color="warning" />
+                              </Tooltip>
+                            </Box>
+                          }
+                        />
+                      </RadioGroup>
+                      {errors.eventFormat && (
+                        <Typography
+                          color="error"
+                          variant="body2"
+                          sx={{ mt: 1, fontWeight: 600 }}
+                        >
+                          {errors.eventFormat}
+                        </Typography>
+                      )}
+                      {formData.eventFormat === "hybrid" && (
+                        <Alert severity="warning" sx={{ mt: 2 }}>
+                          <Typography variant="body2" sx={{ fontWeight: 500 }}>
+                            Hybrid events require additional coordination and
+                            resources. We recommend choosing either in-person or
+                            virtual for optimal engagement.
+                          </Typography>
+                        </Alert>
+                      )}
+                    </FormControl>
+                  </Grid>
+
+                  <Grid size={{ xs: 12 }}>
+                    <FormControl fullWidth component="fieldset" margin="normal">
+                      <FormLabel component="legend">
+                        What theme or focus would you like for your hackathon?
+                      </FormLabel>
+                      <RadioGroup
+                        row
+                        name="hackathonTheme"
+                        value={formData.hackathonTheme}
+                        onChange={handleChange}
+                      >
+                        <FormControlLabel
+                          value="social-impact"
+                          control={<Radio />}
+                          label="Social Impact (projects for nonprofits)"
+                        />
+
+                        {/* API/Product integration only for corporate */}
+                        {formData.organizationType === "corporate" && (
+                          <FormControlLabel
+                            value="api-integration"
+                            control={<Radio />}
+                            label="API/Product Integration (incorporating your company's products)"
+                          />
+                        )}
+
+                        {/* Internal products only for corporate */}
+                        {formData.organizationType === "corporate" && (
+                          <FormControlLabel
+                            value="internal-products"
+                            control={<Radio />}
+                            label="Internal Products/Tools Improvement"
+                          />
+                        )}
+
+                        {/* Educational option for universities */}
+                        {formData.organizationType === "university" && (
+                          <FormControlLabel
+                            value="educational"
+                            control={<Radio />}
+                            label="Educational (curriculum-aligned projects)"
+                          />
+                        )}
+
+                        {/* Local impact for community groups */}
+                        {formData.organizationType === "community" && (
+                          <FormControlLabel
+                            value="local-impact"
+                            control={<Radio />}
+                            label="Local Community Impact"
+                          />
+                        )}
+
+                        <FormControlLabel
+                          value="custom"
+                          control={<Radio />}
+                          label="Custom Theme"
+                        />
+                      </RadioGroup>
+                      {errors.hackathonTheme && (
+                        <Typography
+                          color="error"
+                          variant="body2"
+                          sx={{ mt: 1, fontWeight: 600 }}
+                        >
+                          {errors.hackathonTheme}
+                        </Typography>
+                      )}
+                    </FormControl>
+
+                    {formData.hackathonTheme === "custom" && (
+                      <TextField
+                        fullWidth
+                        margin="normal"
+                        label="Describe your custom theme"
+                        name="customTheme"
+                        value={formData.customTheme}
+                        onChange={handleChange}
+                        placeholder="E.g., 'AI for Social Good', 'Climate Tech Solutions', etc."
+                        error={!!errors.customTheme}
+                        helperText={errors.customTheme}
+                      />
+                    )}
+                  </Grid>
+
+                  <Grid size={{ xs: 12 }}>
+                    <Typography variant="h6" sx={{ mt: 3, mb: 2 }}>
+                      When would you like to host your hackathon?
+                    </Typography>
+                    <Alert severity="info" sx={{ mb: 3 }}>
+                      <Typography variant="body1" sx={{ fontWeight: 500 }}>
+                        💡 We recommend planning at least 2 months in advance to
+                        ensure a successful event with proper preparation.
+                      </Typography>
+                    </Alert>
+
+                    <LocalizationProvider dateAdapter={AdapterDateFns}>
+                      <DatePicker
+                        label="Expected Hackathon Date"
+                        value={formData.expectedHackathonDate}
+                        onChange={(date) =>
+                          handleDateChange("expectedHackathonDate", date)
+                        }
+                        slotProps={{
+                          textField: {
+                            fullWidth: true,
+                            required: true,
+                            margin: "normal",
+                            error: !!errors.expectedHackathonDate,
+                            helperText:
+                              errors.expectedHackathonDate ||
+                              "Plan for at least 2 months of preparation time",
+                          },
+                        }}
+                        minDate={addMonths(new Date(), 2)}
+                      />
+                    </LocalizationProvider>
+                  </Grid>
+
+                  <Grid size={{ xs: 12 }}>
+                    <Typography
+                      variant="h6"
+                      sx={{
+                        mt: 4,
+                        mb: 2,
+                        fontFamily: DISPLAY_FONT,
+                        fontWeight: 600,
+                      }}
+                    >
+                      Schedule a Planning Call
+                    </Typography>
+                    <Box
+                      sx={{
+                        mb: 3,
+                        p: 2,
+                        bgcolor: RX.surface2,
+                        borderRadius: 2,
+                        border: `1px solid ${RX.line}`,
+                      }}
+                    >
+                      <Typography
+                        variant="body1"
+                        sx={{ fontWeight: 500, color: RX.ink }}
+                      >
+                        📞 Pick a Friday that works for an initial planning
+                        call. We'll confirm the details after reviewing your
+                        request — and if none of these dates work, we'll find
+                        another time together.
+                      </Typography>
+                    </Box>
+                  </Grid>
+
+                  <Grid size={{ xs: 12, sm: 6 }}>
+                    <LocalizationProvider dateAdapter={AdapterDateFns}>
+                      <DatePicker
+                        label="Preferred Call Date (Friday)"
+                        value={formData.preferredDate}
+                        onChange={(date) =>
+                          handleDateChange("preferredDate", date)
+                        }
+                        slotProps={{
+                          field: { clearable: true },
+                          textField: {
+                            fullWidth: true,
+                            required: false,
+                            margin: "normal",
+                            error: !!errors.preferredDate,
+                            helperText:
+                              errors.preferredDate ||
+                              "Optional — leave blank and we'll email you to find a time.",
+                          },
+                        }}
+                        shouldDisableDate={(date) => !isFriday(date)}
+                        minDate={addDays(new Date(), 7)}
+                        maxDate={addDays(new Date(), 30)}
+                      />
+                    </LocalizationProvider>
+                  </Grid>
+
+                  <Grid size={{ xs: 12, sm: 6 }}>
+                    <LocalizationProvider dateAdapter={AdapterDateFns}>
+                      <DatePicker
+                        label="Alternate Call Date (Friday)"
+                        value={formData.alternateDate}
+                        onChange={(date) =>
+                          handleDateChange("alternateDate", date)
+                        }
+                        slotProps={{
+                          field: { clearable: true },
+                          textField: {
+                            fullWidth: true,
+                            margin: "normal",
+                            error: !!errors.alternateDate,
+                            helperText: errors.alternateDate,
+                          },
+                        }}
+                        shouldDisableDate={(date) => !isFriday(date)}
+                        minDate={addDays(new Date(), 7)}
+                        maxDate={addDays(new Date(), 30)}
+                      />
+                    </LocalizationProvider>
+                  </Grid>
+
+                  <Grid size={{ xs: 12 }}>
                     <TextField
                       fullWidth
                       margin="normal"
-                      label="Specify Region"
-                      name="specificRegion"
-                      value={formData.specificRegion}
+                      label="Location (City, State/Province, Country)"
+                      name="location"
+                      value={formData.location}
                       onChange={handleChange}
-                      error={!!errors.specificRegion}
-                      helperText={
-                        errors.specificRegion ||
-                        "E.g., Southeast Asia, East Africa, European Union, etc."
-                      }
+                      error={!!errors.location}
+                      helperText={errors.location}
                       required
                     />
-                  )}
-                </Box>
-              </>
-            ) : (
-              <Box sx={{ mb: 4 }}>
+                  </Grid>
+                </Grid>
+              </Box>
+            )}
+
+            {/* Step 3: Nonprofit Engagement */}
+            {activeStep === 2 && (
+              <Box>
+                <Typography
+                  variant="h5"
+                  component="h2"
+                  gutterBottom
+                  sx={{
+                    fontFamily: DISPLAY_FONT,
+                    fontWeight: 600,
+                    color: RX.ink,
+                  }}
+                >
+                  {["internal-products", "api-integration"].includes(
+                    formData.hackathonTheme,
+                  ) && formData.organizationType === "corporate"
+                    ? "Internal Focus & Engagement"
+                    : formData.hackathonTheme === "educational" &&
+                        formData.organizationType === "university"
+                      ? "Educational Focus & Engagement"
+                      : "Nonprofit Engagement"}
+                </Typography>
+
                 {formData.hackathonTheme === "internal-products" &&
-                formData.organizationType === "corporate" ? (
-                  <TextField
-                    fullWidth
-                    margin="normal"
-                    label="Tell us about your internal hackathon goals"
-                    name="additionalInfo"
-                    multiline
-                    rows={4}
-                    value={formData.additionalInfo}
-                    onChange={handleChange}
-                    placeholder="Describe the specific internal products or tools you'd like to focus on during the hackathon, any particular challenges you're facing, or outcomes you hope to achieve..."
-                  />
-                ) : formData.hackathonTheme === "api-integration" &&
-                  formData.organizationType === "corporate" ? (
-                  <TextField
-                    fullWidth
-                    margin="normal"
-                    label="Tell us about your API/product integration goals"
-                    name="additionalInfo"
-                    multiline
-                    rows={4}
-                    value={formData.additionalInfo}
-                    onChange={handleChange}
-                    placeholder="Describe your APIs/products that you'd like participants to work with, integration opportunities, and potential use cases..."
-                  />
-                ) : formData.hackathonTheme === "educational" &&
-                  formData.organizationType === "university" ? (
-                  <TextField
-                    fullWidth
-                    margin="normal"
-                    label="Tell us about your educational goals"
-                    name="additionalInfo"
-                    multiline
-                    rows={4}
-                    value={formData.additionalInfo}
-                    onChange={handleChange}
-                    placeholder="Describe how the hackathon aligns with curriculum goals, skills you want students to develop, and any specific educational outcomes..."
-                  />
+                  formData.organizationType === "corporate" && (
+                    <Paper
+                      elevation={0}
+                      sx={{
+                        p: 3,
+                        mb: 4,
+                        bgcolor: theme.palette.info.light + "30",
+                        border: `1px solid ${theme.palette.info.light}`,
+                        borderRadius: 2,
+                      }}
+                    >
+                      <Box sx={{ display: "flex", alignItems: "flex-start" }}>
+                        <InfoIcon
+                          sx={{
+                            color: theme.palette.info.main,
+                            mr: 2,
+                            mt: 0.5,
+                          }}
+                        />
+                        <Typography variant="body1">
+                          You've selected an internal product-focused hackathon.
+                          While this won't directly involve nonprofits, we can
+                          still help you organize an effective event that drives
+                          innovation within your organization.
+                        </Typography>
+                      </Box>
+                    </Paper>
+                  )}
+
+                {formData.hackathonTheme === "api-integration" &&
+                  formData.organizationType === "corporate" && (
+                    <Paper
+                      elevation={0}
+                      sx={{
+                        p: 3,
+                        mb: 4,
+                        bgcolor: theme.palette.info.light + "30",
+                        border: `1px solid ${theme.palette.info.light}`,
+                        borderRadius: 2,
+                      }}
+                    >
+                      <Box sx={{ display: "flex", alignItems: "flex-start" }}>
+                        <InfoIcon
+                          sx={{
+                            color: theme.palette.info.main,
+                            mr: 2,
+                            mt: 0.5,
+                          }}
+                        />
+                        <Typography variant="body1">
+                          You've selected an API/Product integration hackathon.
+                          You can choose to work with nonprofits who might
+                          benefit from your products, or focus on developers
+                          building with your APIs.
+                        </Typography>
+                      </Box>
+                    </Paper>
+                  )}
+
+                {formData.hackathonTheme === "educational" &&
+                  formData.organizationType === "university" && (
+                    <Paper
+                      elevation={0}
+                      sx={{
+                        p: 3,
+                        mb: 4,
+                        bgcolor: theme.palette.info.light + "30",
+                        border: `1px solid ${theme.palette.info.light}`,
+                        borderRadius: 2,
+                      }}
+                    >
+                      <Box sx={{ display: "flex", alignItems: "flex-start" }}>
+                        <InfoIcon
+                          sx={{
+                            color: theme.palette.info.main,
+                            mr: 2,
+                            mt: 0.5,
+                          }}
+                        />
+                        <Typography variant="body1">
+                          You've selected an educational hackathon. This can be
+                          aligned with curriculum goals while still supporting
+                          nonprofits, or can focus entirely on educational
+                          outcomes.
+                        </Typography>
+                      </Box>
+                    </Paper>
+                  )}
+
+                {!(
+                  ["internal-products"].includes(formData.hackathonTheme) &&
+                  formData.organizationType === "corporate"
+                ) ? (
+                  <>
+                    <Box sx={{ mb: 4 }}>
+                      <FormControl
+                        fullWidth
+                        component="fieldset"
+                        margin="normal"
+                      >
+                        <FormLabel component="legend">
+                          Do you already have nonprofits/NGOs identified for
+                          this hackathon?
+                        </FormLabel>
+                        <RadioGroup
+                          row
+                          name="hasNonprofitList"
+                          value={formData.hasNonprofitList}
+                          onChange={handleChange}
+                        >
+                          <FormControlLabel
+                            value="yes"
+                            control={<Radio />}
+                            label="Yes, we have a complete list"
+                          />
+                          <FormControlLabel
+                            value="partial"
+                            control={<Radio />}
+                            label="We have some identified"
+                          />
+                          <FormControlLabel
+                            value="no"
+                            control={<Radio />}
+                            label="No, we need help"
+                          />
+                        </RadioGroup>
+                        {errors.hasNonprofitList && (
+                          <Typography
+                            color="error"
+                            variant="body2"
+                            sx={{ mt: 1, fontWeight: 600 }}
+                          >
+                            {errors.hasNonprofitList}
+                          </Typography>
+                        )}
+                      </FormControl>
+
+                      {(formData.hasNonprofitList === "yes" ||
+                        formData.hasNonprofitList === "partial") && (
+                        <>
+                          <TextField
+                            fullWidth
+                            margin="normal"
+                            label="Please list the nonprofits/NGOs you're considering"
+                            name="nonprofitDetails"
+                            multiline
+                            rows={3}
+                            value={formData.nonprofitDetails}
+                            onChange={handleChange}
+                            placeholder="Please provide the names of the nonprofits/NGOs you're planning to work with"
+                          />
+
+                          <FormControl
+                            fullWidth
+                            component="fieldset"
+                            margin="normal"
+                            sx={{ mt: 2 }}
+                          >
+                            <FormLabel component="legend">
+                              Have you worked with these nonprofits/NGOs before?
+                            </FormLabel>
+                            <RadioGroup
+                              row
+                              name="hasWorkedWithNonprofitsBefore"
+                              value={formData.hasWorkedWithNonprofitsBefore}
+                              onChange={handleChange}
+                            >
+                              <FormControlLabel
+                                value="yes"
+                                control={<Radio />}
+                                label="Yes"
+                              />
+                              <FormControlLabel
+                                value="no"
+                                control={<Radio />}
+                                label="No, this would be our first collaboration"
+                              />
+                            </RadioGroup>
+                          </FormControl>
+                        </>
+                      )}
+                    </Box>
+
+                    <Box sx={{ mb: 4 }}>
+                      {formData.hasNonprofitList !== "yes" && (
+                        <FormControl
+                          component="fieldset"
+                          fullWidth
+                          margin="normal"
+                          error={!!errors.nonprofitSource}
+                        >
+                          <FormLabel component="legend">
+                            How would you like to source{" "}
+                            {formData.hasNonprofitList === "partial"
+                              ? "additional "
+                              : ""}
+                            nonprofits for your hackathon?
+                          </FormLabel>
+                          <FormGroup>
+                            {formData.hasNonprofitList !== "partial" && (
+                              <FormControlLabel
+                                control={
+                                  <Checkbox
+                                    checked={formData.nonprofitSource.includes(
+                                      "own-list",
+                                    )}
+                                    onChange={() =>
+                                      handleMultiSelectChange({
+                                        target: {
+                                          name: "nonprofitSource",
+                                          value: "own-list",
+                                        },
+                                      })
+                                    }
+                                  />
+                                }
+                                label="We'll provide our own nonprofit partners"
+                              />
+                            )}
+                            <FormControlLabel
+                              control={
+                                <Checkbox
+                                  checked={formData.nonprofitSource.includes(
+                                    "ohack-support",
+                                  )}
+                                  onChange={() =>
+                                    handleMultiSelectChange({
+                                      target: {
+                                        name: "nonprofitSource",
+                                        value: "ohack-support",
+                                      },
+                                    })
+                                  }
+                                />
+                              }
+                              label="We'd like Opportunity Hack to help identify nonprofits"
+                            />
+                            <FormControlLabel
+                              control={
+                                <Checkbox
+                                  checked={formData.nonprofitSource.includes(
+                                    "open-call",
+                                  )}
+                                  onChange={() =>
+                                    handleMultiSelectChange({
+                                      target: {
+                                        name: "nonprofitSource",
+                                        value: "open-call",
+                                      },
+                                    })
+                                  }
+                                />
+                              }
+                              label="We'd like to do an open call for nonprofit applications"
+                            />
+                          </FormGroup>
+                          {errors.nonprofitSource && (
+                            <Typography
+                              color="error"
+                              variant="body2"
+                              sx={{ mt: 1, fontWeight: 600 }}
+                            >
+                              {errors.nonprofitSource}
+                            </Typography>
+                          )}
+                        </FormControl>
+                      )}
+                    </Box>
+
+                    <Box>
+                      <FormControl
+                        fullWidth
+                        component="fieldset"
+                        margin="normal"
+                      >
+                        <FormLabel component="legend">
+                          Preferred Nonprofit Location
+                        </FormLabel>
+                        <RadioGroup
+                          name="preferredNonprofitLocation"
+                          value={formData.preferredNonprofitLocation}
+                          onChange={handleChange}
+                        >
+                          <FormControlLabel
+                            value="local"
+                            control={<Radio />}
+                            label="Local to our event location"
+                          />
+                          <FormControlLabel
+                            value="global"
+                            control={<Radio />}
+                            label="Global nonprofits welcome"
+                          />
+                          <FormControlLabel
+                            value="specific-region"
+                            control={<Radio />}
+                            label="From a specific region"
+                          />
+                        </RadioGroup>
+                        {errors.preferredNonprofitLocation && (
+                          <Typography
+                            color="error"
+                            variant="body2"
+                            sx={{ mt: 1, fontWeight: 600 }}
+                          >
+                            {errors.preferredNonprofitLocation}
+                          </Typography>
+                        )}
+                      </FormControl>
+
+                      {formData.preferredNonprofitLocation ===
+                        "specific-region" && (
+                        <TextField
+                          fullWidth
+                          margin="normal"
+                          label="Specify Region"
+                          name="specificRegion"
+                          value={formData.specificRegion}
+                          onChange={handleChange}
+                          error={!!errors.specificRegion}
+                          helperText={
+                            errors.specificRegion ||
+                            "E.g., Southeast Asia, East Africa, European Union, etc."
+                          }
+                          required
+                        />
+                      )}
+                    </Box>
+                  </>
                 ) : (
-                  <TextField
-                    fullWidth
-                    margin="normal"
-                    label="Tell us about your hackathon goals"
-                    name="additionalInfo"
-                    multiline
-                    rows={4}
-                    value={formData.additionalInfo}
-                    onChange={handleChange}
-                    placeholder="Describe your goals for this hackathon, any specific challenges you want to address, and desired outcomes..."
-                  />
+                  <Box sx={{ mb: 4 }}>
+                    {formData.hackathonTheme === "internal-products" &&
+                    formData.organizationType === "corporate" ? (
+                      <TextField
+                        fullWidth
+                        margin="normal"
+                        label="Tell us about your internal hackathon goals"
+                        name="additionalInfo"
+                        multiline
+                        rows={4}
+                        value={formData.additionalInfo}
+                        onChange={handleChange}
+                        placeholder="Describe the specific internal products or tools you'd like to focus on during the hackathon, any particular challenges you're facing, or outcomes you hope to achieve..."
+                      />
+                    ) : formData.hackathonTheme === "api-integration" &&
+                      formData.organizationType === "corporate" ? (
+                      <TextField
+                        fullWidth
+                        margin="normal"
+                        label="Tell us about your API/product integration goals"
+                        name="additionalInfo"
+                        multiline
+                        rows={4}
+                        value={formData.additionalInfo}
+                        onChange={handleChange}
+                        placeholder="Describe your APIs/products that you'd like participants to work with, integration opportunities, and potential use cases..."
+                      />
+                    ) : formData.hackathonTheme === "educational" &&
+                      formData.organizationType === "university" ? (
+                      <TextField
+                        fullWidth
+                        margin="normal"
+                        label="Tell us about your educational goals"
+                        name="additionalInfo"
+                        multiline
+                        rows={4}
+                        value={formData.additionalInfo}
+                        onChange={handleChange}
+                        placeholder="Describe how the hackathon aligns with curriculum goals, skills you want students to develop, and any specific educational outcomes..."
+                      />
+                    ) : (
+                      <TextField
+                        fullWidth
+                        margin="normal"
+                        label="Tell us about your hackathon goals"
+                        name="additionalInfo"
+                        multiline
+                        rows={4}
+                        value={formData.additionalInfo}
+                        onChange={handleChange}
+                        placeholder="Describe your goals for this hackathon, any specific challenges you want to address, and desired outcomes..."
+                      />
+                    )}
+                  </Box>
                 )}
               </Box>
             )}
-          </Box>
-        )}
 
-        {/* Step 4: Responsibilities */}
-        {activeStep === 3 && (
-          <Box>
-            <Typography
-              variant="h5"
-              component="h2"
-              gutterBottom
-              sx={{ fontFamily: DISPLAY_FONT, fontWeight: 600, color: RX.ink }}
-            >
-              Who does what?
-            </Typography>
-
-            <Typography
-              variant="body1"
-              paragraph
-              sx={{ mb: 3, color: RX.muted }}
-            >
-              A rough sense of who'll handle each piece helps us know where to
-              lean in. Not sure yet? Leave the suggested defaults — nothing here
-              is final, and we'll sort it all out together on the call.
-            </Typography>
-
-            <Grid container spacing={2} sx={{ mb: 3 }}>
-              <Grid size={{ xs: 12, md: 6 }}>
-                <Paper
-                  elevation={0}
+            {/* Step 4: Responsibilities */}
+            {activeStep === 3 && (
+              <Box>
+                <Typography
+                  variant="h5"
+                  component="h2"
+                  gutterBottom
                   sx={{
-                    p: 2,
-                    bgcolor: RX.surface2,
-                    border: `1px solid ${RX.line}`,
+                    fontFamily: DISPLAY_FONT,
+                    fontWeight: 600,
+                    color: RX.ink,
                   }}
                 >
-                  <Typography
-                    variant="subtitle1"
-                    component="h3"
-                    gutterBottom
-                    sx={{ fontWeight: 600, color: RX.brand }}
-                  >
-                    Event Logistics
-                  </Typography>
+                  Who does what?
+                </Typography>
 
-                  <Box sx={{ mb: 2 }}>
-                    <Typography variant="body1" sx={{ mb: 1, fontWeight: 600 }}>
-                      Venue & Equipment
-                    </Typography>
-                    <RadioGroup
-                      row
-                      name="venue"
-                      value={formData.responsibilities.venue}
-                      onChange={(e) =>
-                        handleResponsibilityChange("venue", e.target.value)
-                      }
-                    >
-                      <FormControlLabel
-                        value="requestor"
-                        control={<Radio size="small" />}
-                        label="Your Organization"
-                      />
-                      <FormControlLabel
-                        value="shared"
-                        control={<Radio size="small" />}
-                        label="Shared"
-                      />
-                      <FormControlLabel
-                        value="ohack"
-                        control={<Radio size="small" />}
-                        label="Opportunity Hack"
-                      />
-                    </RadioGroup>
-                  </Box>
-
-                  <Box sx={{ mb: 2 }}>
-                    <Typography variant="body1" sx={{ mb: 1, fontWeight: 600 }}>
-                      Food & Refreshments
-                    </Typography>
-                    <RadioGroup
-                      row
-                      name="food"
-                      value={formData.responsibilities.food}
-                      onChange={(e) =>
-                        handleResponsibilityChange("food", e.target.value)
-                      }
-                    >
-                      <FormControlLabel
-                        value="requestor"
-                        control={<Radio size="small" />}
-                        label="Your Organization"
-                      />
-                      <FormControlLabel
-                        value="shared"
-                        control={<Radio size="small" />}
-                        label="Shared"
-                      />
-                      <FormControlLabel
-                        value="ohack"
-                        control={<Radio size="small" />}
-                        label="Opportunity Hack"
-                      />
-                    </RadioGroup>
-                  </Box>
-
-                  <Box>
-                    <Typography variant="body1" sx={{ mb: 1, fontWeight: 600 }}>
-                      Prizes & Swag
-                    </Typography>
-                    <RadioGroup
-                      row
-                      name="prizes"
-                      value={formData.responsibilities.prizes}
-                      onChange={(e) =>
-                        handleResponsibilityChange("prizes", e.target.value)
-                      }
-                    >
-                      <FormControlLabel
-                        value="requestor"
-                        control={<Radio size="small" />}
-                        label="Your Organization"
-                      />
-                      <FormControlLabel
-                        value="shared"
-                        control={<Radio size="small" />}
-                        label="Shared"
-                      />
-                      <FormControlLabel
-                        value="ohack"
-                        control={<Radio size="small" />}
-                        label="Opportunity Hack"
-                      />
-                    </RadioGroup>
-                  </Box>
-                </Paper>
-              </Grid>
-
-              <Grid size={{ xs: 12, md: 6 }}>
-                <Paper
-                  elevation={0}
-                  sx={{
-                    p: 2,
-                    bgcolor: RX.surface2,
-                    border: `1px solid ${RX.line}`,
-                  }}
+                <Typography
+                  variant="body1"
+                  paragraph
+                  sx={{ mb: 3, color: RX.muted }}
                 >
-                  <Typography
-                    variant="subtitle1"
-                    component="h3"
-                    gutterBottom
-                    sx={{ fontWeight: 600, color: RX.brand }}
-                  >
-                    Event Personnel
-                  </Typography>
+                  A rough sense of who'll handle each piece helps us know where
+                  to lean in. Not sure yet? Leave the suggested defaults —
+                  nothing here is final, and we'll sort it all out together on
+                  the call.
+                </Typography>
 
-                  <Box sx={{ mb: 2 }}>
-                    <Typography variant="body1" sx={{ mb: 1, fontWeight: 600 }}>
-                      Judges
-                    </Typography>
-                    <RadioGroup
-                      row
-                      name="judges"
-                      value={formData.responsibilities.judges}
-                      onChange={(e) =>
-                        handleResponsibilityChange("judges", e.target.value)
-                      }
+                <Grid container spacing={2} sx={{ mb: 3 }}>
+                  <Grid size={{ xs: 12, md: 6 }}>
+                    <Paper
+                      elevation={0}
+                      sx={{
+                        p: 2,
+                        bgcolor: RX.surface2,
+                        border: `1px solid ${RX.line}`,
+                      }}
                     >
-                      <FormControlLabel
-                        value="requestor"
-                        control={<Radio size="small" />}
-                        label="Your Organization"
-                      />
-                      <FormControlLabel
-                        value="shared"
-                        control={<Radio size="small" />}
-                        label="Shared"
-                      />
-                      <FormControlLabel
-                        value="ohack"
-                        control={<Radio size="small" />}
-                        label="Opportunity Hack"
-                      />
-                    </RadioGroup>
-                  </Box>
+                      <Typography
+                        variant="subtitle1"
+                        component="h3"
+                        gutterBottom
+                        sx={{ fontWeight: 600, color: RX.brand }}
+                      >
+                        Event Logistics
+                      </Typography>
 
-                  <Box sx={{ mb: 2 }}>
-                    <Typography variant="body1" sx={{ mb: 1, fontWeight: 600 }}>
-                      Technical Mentors
-                    </Typography>
-                    <RadioGroup
-                      row
-                      name="mentors"
-                      value={formData.responsibilities.mentors}
-                      onChange={(e) =>
-                        handleResponsibilityChange("mentors", e.target.value)
-                      }
-                    >
-                      <FormControlLabel
-                        value="requestor"
-                        control={<Radio size="small" />}
-                        label="Your Organization"
-                      />
-                      <FormControlLabel
-                        value="shared"
-                        control={<Radio size="small" />}
-                        label="Shared"
-                      />
-                      <FormControlLabel
-                        value="ohack"
-                        control={<Radio size="small" />}
-                        label="Opportunity Hack"
-                      />
-                    </RadioGroup>
-                  </Box>
-
-                  <Box>
-                    <Typography variant="body1" sx={{ mb: 1, fontWeight: 600 }}>
-                      Marketing & Communications
-                    </Typography>
-                    <RadioGroup
-                      row
-                      name="marketing"
-                      value={formData.responsibilities.marketing}
-                      onChange={(e) =>
-                        handleResponsibilityChange("marketing", e.target.value)
-                      }
-                    >
-                      <FormControlLabel
-                        value="requestor"
-                        control={<Radio size="small" />}
-                        label="Your Organization"
-                      />
-                      <FormControlLabel
-                        value="shared"
-                        control={<Radio size="small" />}
-                        label="Shared"
-                      />
-                      <FormControlLabel
-                        value="ohack"
-                        control={<Radio size="small" />}
-                        label="Opportunity Hack"
-                      />
-                    </RadioGroup>
-                  </Box>
-                </Paper>
-              </Grid>
-
-              <Grid size={{ xs: 12 }}>
-                <Paper
-                  elevation={0}
-                  sx={{
-                    p: 2,
-                    bgcolor: RX.surface2,
-                    border: `1px solid ${RX.line}`,
-                  }}
-                >
-                  <Typography
-                    variant="subtitle1"
-                    component="h3"
-                    gutterBottom
-                    sx={{ fontWeight: 600, color: RX.brand }}
-                  >
-                    Participant & Nonprofit Management
-                  </Typography>
-
-                  <Grid container spacing={2}>
-                    <Grid size={{ xs: 12, md: 6 }}>
-                      <Box sx={{ mb: { xs: 2, md: 0 } }}>
+                      <Box sx={{ mb: 2 }}>
                         <Typography
                           variant="body1"
                           sx={{ mb: 1, fontWeight: 600 }}
                         >
-                          Nonprofit Recruitment & Onboarding
+                          Venue & Equipment
                         </Typography>
                         <RadioGroup
                           row
-                          name="nonprofitRecruitment"
-                          value={formData.responsibilities.nonprofitRecruitment}
+                          name="venue"
+                          value={formData.responsibilities.venue}
                           onChange={(e) =>
-                            handleResponsibilityChange(
-                              "nonprofitRecruitment",
-                              e.target.value,
-                            )
+                            handleResponsibilityChange("venue", e.target.value)
                           }
                         >
                           <FormControlLabel
@@ -1872,25 +1938,140 @@ const HackathonRequestForm = ({ initialData, onSubmit, isEdit = false }) => {
                           />
                         </RadioGroup>
                       </Box>
-                    </Grid>
 
-                    <Grid size={{ xs: 12, md: 6 }}>
+                      <Box sx={{ mb: 2 }}>
+                        <Typography
+                          variant="body1"
+                          sx={{ mb: 1, fontWeight: 600 }}
+                        >
+                          Food & Refreshments
+                        </Typography>
+                        <RadioGroup
+                          row
+                          name="food"
+                          value={formData.responsibilities.food}
+                          onChange={(e) =>
+                            handleResponsibilityChange("food", e.target.value)
+                          }
+                        >
+                          <FormControlLabel
+                            value="requestor"
+                            control={<Radio size="small" />}
+                            label="Your Organization"
+                          />
+                          <FormControlLabel
+                            value="shared"
+                            control={<Radio size="small" />}
+                            label="Shared"
+                          />
+                          <FormControlLabel
+                            value="ohack"
+                            control={<Radio size="small" />}
+                            label="Opportunity Hack"
+                          />
+                        </RadioGroup>
+                      </Box>
+
                       <Box>
                         <Typography
                           variant="body1"
                           sx={{ mb: 1, fontWeight: 600 }}
                         >
-                          Participant Recruitment
+                          Prizes & Swag
                         </Typography>
                         <RadioGroup
                           row
-                          name="participantRecruitment"
-                          value={
-                            formData.responsibilities.participantRecruitment
+                          name="prizes"
+                          value={formData.responsibilities.prizes}
+                          onChange={(e) =>
+                            handleResponsibilityChange("prizes", e.target.value)
                           }
+                        >
+                          <FormControlLabel
+                            value="requestor"
+                            control={<Radio size="small" />}
+                            label="Your Organization"
+                          />
+                          <FormControlLabel
+                            value="shared"
+                            control={<Radio size="small" />}
+                            label="Shared"
+                          />
+                          <FormControlLabel
+                            value="ohack"
+                            control={<Radio size="small" />}
+                            label="Opportunity Hack"
+                          />
+                        </RadioGroup>
+                      </Box>
+                    </Paper>
+                  </Grid>
+
+                  <Grid size={{ xs: 12, md: 6 }}>
+                    <Paper
+                      elevation={0}
+                      sx={{
+                        p: 2,
+                        bgcolor: RX.surface2,
+                        border: `1px solid ${RX.line}`,
+                      }}
+                    >
+                      <Typography
+                        variant="subtitle1"
+                        component="h3"
+                        gutterBottom
+                        sx={{ fontWeight: 600, color: RX.brand }}
+                      >
+                        Event Personnel
+                      </Typography>
+
+                      <Box sx={{ mb: 2 }}>
+                        <Typography
+                          variant="body1"
+                          sx={{ mb: 1, fontWeight: 600 }}
+                        >
+                          Judges
+                        </Typography>
+                        <RadioGroup
+                          row
+                          name="judges"
+                          value={formData.responsibilities.judges}
+                          onChange={(e) =>
+                            handleResponsibilityChange("judges", e.target.value)
+                          }
+                        >
+                          <FormControlLabel
+                            value="requestor"
+                            control={<Radio size="small" />}
+                            label="Your Organization"
+                          />
+                          <FormControlLabel
+                            value="shared"
+                            control={<Radio size="small" />}
+                            label="Shared"
+                          />
+                          <FormControlLabel
+                            value="ohack"
+                            control={<Radio size="small" />}
+                            label="Opportunity Hack"
+                          />
+                        </RadioGroup>
+                      </Box>
+
+                      <Box sx={{ mb: 2 }}>
+                        <Typography
+                          variant="body1"
+                          sx={{ mb: 1, fontWeight: 600 }}
+                        >
+                          Technical Mentors
+                        </Typography>
+                        <RadioGroup
+                          row
+                          name="mentors"
+                          value={formData.responsibilities.mentors}
                           onChange={(e) =>
                             handleResponsibilityChange(
-                              "participantRecruitment",
+                              "mentors",
                               e.target.value,
                             )
                           }
@@ -1912,533 +2093,728 @@ const HackathonRequestForm = ({ initialData, onSubmit, isEdit = false }) => {
                           />
                         </RadioGroup>
                       </Box>
-                    </Grid>
-                  </Grid>
-                </Paper>
-              </Grid>
 
-              <Grid size={{ xs: 12 }}>
-                <Paper
-                  elevation={0}
+                      <Box>
+                        <Typography
+                          variant="body1"
+                          sx={{ mb: 1, fontWeight: 600 }}
+                        >
+                          Marketing & Communications
+                        </Typography>
+                        <RadioGroup
+                          row
+                          name="marketing"
+                          value={formData.responsibilities.marketing}
+                          onChange={(e) =>
+                            handleResponsibilityChange(
+                              "marketing",
+                              e.target.value,
+                            )
+                          }
+                        >
+                          <FormControlLabel
+                            value="requestor"
+                            control={<Radio size="small" />}
+                            label="Your Organization"
+                          />
+                          <FormControlLabel
+                            value="shared"
+                            control={<Radio size="small" />}
+                            label="Shared"
+                          />
+                          <FormControlLabel
+                            value="ohack"
+                            control={<Radio size="small" />}
+                            label="Opportunity Hack"
+                          />
+                        </RadioGroup>
+                      </Box>
+                    </Paper>
+                  </Grid>
+
+                  <Grid size={{ xs: 12 }}>
+                    <Paper
+                      elevation={0}
+                      sx={{
+                        p: 2,
+                        bgcolor: RX.surface2,
+                        border: `1px solid ${RX.line}`,
+                      }}
+                    >
+                      <Typography
+                        variant="subtitle1"
+                        component="h3"
+                        gutterBottom
+                        sx={{ fontWeight: 600, color: RX.brand }}
+                      >
+                        Participant & Nonprofit Management
+                      </Typography>
+
+                      <Grid container spacing={2}>
+                        <Grid size={{ xs: 12, md: 6 }}>
+                          <Box sx={{ mb: { xs: 2, md: 0 } }}>
+                            <Typography
+                              variant="body1"
+                              sx={{ mb: 1, fontWeight: 600 }}
+                            >
+                              Nonprofit Recruitment & Onboarding
+                            </Typography>
+                            <RadioGroup
+                              row
+                              name="nonprofitRecruitment"
+                              value={
+                                formData.responsibilities.nonprofitRecruitment
+                              }
+                              onChange={(e) =>
+                                handleResponsibilityChange(
+                                  "nonprofitRecruitment",
+                                  e.target.value,
+                                )
+                              }
+                            >
+                              <FormControlLabel
+                                value="requestor"
+                                control={<Radio size="small" />}
+                                label="Your Organization"
+                              />
+                              <FormControlLabel
+                                value="shared"
+                                control={<Radio size="small" />}
+                                label="Shared"
+                              />
+                              <FormControlLabel
+                                value="ohack"
+                                control={<Radio size="small" />}
+                                label="Opportunity Hack"
+                              />
+                            </RadioGroup>
+                          </Box>
+                        </Grid>
+
+                        <Grid size={{ xs: 12, md: 6 }}>
+                          <Box>
+                            <Typography
+                              variant="body1"
+                              sx={{ mb: 1, fontWeight: 600 }}
+                            >
+                              Participant Recruitment
+                            </Typography>
+                            <RadioGroup
+                              row
+                              name="participantRecruitment"
+                              value={
+                                formData.responsibilities.participantRecruitment
+                              }
+                              onChange={(e) =>
+                                handleResponsibilityChange(
+                                  "participantRecruitment",
+                                  e.target.value,
+                                )
+                              }
+                            >
+                              <FormControlLabel
+                                value="requestor"
+                                control={<Radio size="small" />}
+                                label="Your Organization"
+                              />
+                              <FormControlLabel
+                                value="shared"
+                                control={<Radio size="small" />}
+                                label="Shared"
+                              />
+                              <FormControlLabel
+                                value="ohack"
+                                control={<Radio size="small" />}
+                                label="Opportunity Hack"
+                              />
+                            </RadioGroup>
+                          </Box>
+                        </Grid>
+                      </Grid>
+                    </Paper>
+                  </Grid>
+
+                  <Grid size={{ xs: 12 }}>
+                    <Paper
+                      elevation={0}
+                      sx={{
+                        p: 2,
+                        bgcolor: RX.surface2,
+                        border: `1px solid ${RX.line}`,
+                      }}
+                    >
+                      <Typography
+                        variant="subtitle1"
+                        component="h3"
+                        gutterBottom
+                        sx={{ fontWeight: 600, color: RX.brand }}
+                      >
+                        Post-Event Support
+                      </Typography>
+
+                      <Box>
+                        <Typography
+                          variant="body1"
+                          sx={{ mb: 1, fontWeight: 600 }}
+                        >
+                          Project Implementation & Follow-up
+                        </Typography>
+                        <RadioGroup
+                          row
+                          name="postEventSupport"
+                          value={formData.responsibilities.postEventSupport}
+                          onChange={(e) =>
+                            handleResponsibilityChange(
+                              "postEventSupport",
+                              e.target.value,
+                            )
+                          }
+                        >
+                          <FormControlLabel
+                            value="requestor"
+                            control={<Radio size="small" />}
+                            label="Your Organization"
+                          />
+                          <FormControlLabel
+                            value="shared"
+                            control={<Radio size="small" />}
+                            label="Shared"
+                          />
+                          <FormControlLabel
+                            value="ohack"
+                            control={<Radio size="small" />}
+                            label="Opportunity Hack"
+                          />
+                        </RadioGroup>
+                      </Box>
+                    </Paper>
+                  </Grid>
+                </Grid>
+
+                <Alert severity="info" sx={{ mt: 2 }}>
+                  <Typography variant="body1" sx={{ fontWeight: 500 }}>
+                    💡 Note: Final responsibilities will be agreed upon during
+                    our follow-up discussion.
+                  </Typography>
+                </Alert>
+              </Box>
+            )}
+
+            {/* Step 5: Budget & Support */}
+            {activeStep === 4 && (
+              <Box>
+                <Typography
+                  variant="h5"
+                  component="h2"
+                  gutterBottom
                   sx={{
-                    p: 2,
+                    fontFamily: DISPLAY_FONT,
+                    fontWeight: 600,
+                    color: RX.ink,
+                  }}
+                >
+                  {isCorporate ? "Budget & Support" : "Funding & Support"}
+                </Typography>
+
+                <Box sx={{ mb: 4 }}>
+                  <Typography
+                    variant="h6"
+                    gutterBottom
+                    sx={{ fontFamily: DISPLAY_FONT, fontWeight: 600 }}
+                  >
+                    {isCorporate
+                      ? "Estimated event budget"
+                      : "Do you have any funding? (optional)"}
+                    <Tooltip
+                      title={
+                        <span style={{ fontSize: "1.2rem" }}>
+                          This helps us tailor the event to your needs. It
+                          covers event organization, travel, materials, and
+                          nonprofit support — it's just an estimate to start the
+                          conversation.
+                        </span>
+                      }
+                    >
+                      <InfoIcon
+                        fontSize="small"
+                        sx={{ ml: 1, verticalAlign: "middle" }}
+                      />
+                    </Tooltip>
+                  </Typography>
+
+                  {!isCorporate && (
+                    <Typography variant="body1" sx={{ color: RX.muted, mb: 1 }}>
+                      Most student-led and community events start with little or
+                      no budget — that's completely normal. Drag to roughly what
+                      you have access to (even $0), and we'll help you find
+                      sponsors for the rest.
+                    </Typography>
+                  )}
+
+                  {formData.organizationType === "university" && (
+                    <FormControl component="fieldset" sx={{ mt: 1, mb: 2 }}>
+                      <FormLabel
+                        id="college-funding-label"
+                        sx={{ color: RX.ink, fontWeight: 600 }}
+                      >
+                        Does your club get a budget from your college or
+                        department?
+                      </FormLabel>
+                      <FormHelperText sx={{ mx: 0, mb: 0.5 }}>
+                        At ASU&apos;s Fulton Schools of Engineering this is
+                        Dean&apos;s Funding. If you have it, we&apos;ll start
+                        the slider at a typical club budget — adjust it to
+                        yours.
+                      </FormHelperText>
+                      <RadioGroup
+                        row
+                        aria-labelledby="college-funding-label"
+                        name="hasCollegeFunding"
+                        value={formData.hasCollegeFunding || ""}
+                        onChange={handleChange}
+                      >
+                        <FormControlLabel
+                          value="yes"
+                          control={<Radio />}
+                          label="Yes"
+                        />
+                        <FormControlLabel
+                          value="no"
+                          control={<Radio />}
+                          label="No"
+                        />
+                        <FormControlLabel
+                          value="unsure"
+                          control={<Radio />}
+                          label="Not sure"
+                        />
+                      </RadioGroup>
+                    </FormControl>
+                  )}
+
+                  <Slider
+                    value={formData.budget}
+                    onChange={handleSliderChange}
+                    valueLabelDisplay="auto"
+                    min={0}
+                    max={50000}
+                    step={1000}
+                    marks={[
+                      { value: 0, label: "$0" },
+                      { value: 25000, label: "$25k" },
+                      { value: 50000, label: "$50k" },
+                    ]}
+                    ValueLabelComponent={ValueLabelComponent}
+                    sx={{ mb: 2 }}
+                  />
+
+                  <Typography
+                    variant="body1"
+                    align="center"
+                    sx={{ fontWeight: 600 }}
+                  >
+                    {isCorporate
+                      ? "Suggested budget"
+                      : "Funding you have in mind"}
+                    : ${formData.budget.toLocaleString()}
+                  </Typography>
+
+                  {formData.employeeCount && (
+                    <Typography
+                      variant="body2"
+                      color="textSecondary"
+                      align="center"
+                      sx={{ mt: 1 }}
+                    >
+                      Estimated per-participant cost: $
+                      {calculatePerPersonBudget(
+                        formData.budget,
+                        formData.employeeCount,
+                      )}
+                    </Typography>
+                  )}
+
+                  <Paper
+                    elevation={0}
+                    sx={{
+                      mt: 3,
+                      p: 3,
+                      bgcolor: RX.surface2,
+                      borderRadius: 2,
+                      border: `1px solid ${RX.line}`,
+                    }}
+                  >
+                    <Typography
+                      variant="h6"
+                      sx={{
+                        mb: 1,
+                        fontFamily: DISPLAY_FONT,
+                        fontWeight: 600,
+                        color: RX.brand,
+                      }}
+                    >
+                      For reference — what a fully-resourced event costs
+                    </Typography>
+                    <Typography variant="body2" sx={{ mb: 2, color: RX.muted }}>
+                      You don't need any of this lined up to apply. It's just so
+                      you know what's involved.
+                    </Typography>
+                    <Box component="ul" sx={{ pl: 2, m: 0 }}>
+                      <Box component="li" sx={{ mb: 1 }}>
+                        <Typography variant="body1" sx={{ fontWeight: 500 }}>
+                          $97 per participant - Meals and refreshments (36 hours
+                          of continuous hacking)
+                        </Typography>
+                      </Box>
+                      <Box component="li" sx={{ mb: 1 }}>
+                        <Typography variant="body1" sx={{ fontWeight: 500 }}>
+                          $19 per participant - Swag pack (shirt, hat, stickers)
+                        </Typography>
+                      </Box>
+                      <Box component="li" sx={{ mb: 1 }}>
+                        <Typography variant="body1" sx={{ fontWeight: 500 }}>
+                          Prizes for winning teams and special categories
+                        </Typography>
+                      </Box>
+                      <Box component="li" sx={{ mb: 1 }}>
+                        <Typography variant="body1" sx={{ fontWeight: 500 }}>
+                          Thank-you gifts for judges, mentors, and volunteers
+                        </Typography>
+                      </Box>
+                      <Box component="li">
+                        <Typography variant="body1" sx={{ fontWeight: 500 }}>
+                          Marketing materials and promotional items
+                        </Typography>
+                      </Box>
+                    </Box>
+                    <Alert severity="info" sx={{ mt: 2 }}>
+                      <Typography variant="body1" sx={{ fontWeight: 500 }}>
+                        ℹ️ Note: Event venue costs are not included and are
+                        typically provided by the host organization.
+                      </Typography>
+                    </Alert>
+                  </Paper>
+                </Box>
+
+                {/* What every host gets — shown to everyone, no donation pressure */}
+                <Box
+                  sx={{
+                    p: 3,
+                    mb: 4,
+                    borderRadius: 2,
                     bgcolor: RX.surface2,
                     border: `1px solid ${RX.line}`,
                   }}
                 >
                   <Typography
-                    variant="subtitle1"
-                    component="h3"
-                    gutterBottom
-                    sx={{ fontWeight: 600, color: RX.brand }}
+                    variant="h6"
+                    sx={{
+                      mb: 1.5,
+                      fontFamily: DISPLAY_FONT,
+                      fontWeight: 600,
+                      color: RX.brand,
+                    }}
                   >
-                    Post-Event Support
+                    What every host gets from us
                   </Typography>
+                  <Typography variant="body1" sx={{ color: RX.muted, mb: 2 }}>
+                    Whatever your budget, you don't run this alone. Our team
+                    brings:
+                  </Typography>
+                  <Grid container spacing={2}>
+                    <Grid size={{ xs: 12, md: 6 }}>
+                      <Box sx={{ display: "flex", mb: 1 }}>
+                        <CheckCircleIcon
+                          sx={{
+                            color: theme.palette.success.main,
+                            mr: 1,
+                            fontSize: 20,
+                          }}
+                        />
+                        <Typography variant="body2">
+                          Event coordination and a planning playbook
+                        </Typography>
+                      </Box>
+                      <Box sx={{ display: "flex", mb: 1 }}>
+                        <CheckCircleIcon
+                          sx={{
+                            color: theme.palette.success.main,
+                            mr: 1,
+                            fontSize: 20,
+                          }}
+                        />
+                        <Typography variant="body2">
+                          Mentors and judges from our community
+                        </Typography>
+                      </Box>
+                    </Grid>
+                    <Grid size={{ xs: 12, md: 6 }}>
+                      <Box sx={{ display: "flex", mb: 1 }}>
+                        <CheckCircleIcon
+                          sx={{
+                            color: theme.palette.success.main,
+                            mr: 1,
+                            fontSize: 20,
+                          }}
+                        />
+                        <Typography variant="body2">
+                          Marketing support for your event
+                        </Typography>
+                      </Box>
+                      <Box sx={{ display: "flex", mb: 1 }}>
+                        <CheckCircleIcon
+                          sx={{
+                            color: theme.palette.success.main,
+                            mr: 1,
+                            fontSize: 20,
+                          }}
+                        />
+                        <Typography variant="body2">
+                          Access to our vetted nonprofit network
+                        </Typography>
+                      </Box>
+                    </Grid>
+                  </Grid>
+                </Box>
 
-                  <Box>
-                    <Typography variant="body1" sx={{ mb: 1, fontWeight: 600 }}>
-                      Project Implementation & Follow-up
-                    </Typography>
-                    <RadioGroup
-                      row
-                      name="postEventSupport"
-                      value={formData.responsibilities.postEventSupport}
-                      onChange={(e) =>
-                        handleResponsibilityChange(
-                          "postEventSupport",
-                          e.target.value,
-                        )
-                      }
+                {/* Optional contribution — companies only */}
+                {isCorporate && (
+                  <Box
+                    sx={{
+                      p: 3,
+                      mb: 4,
+                      borderRadius: 2,
+                      bgcolor: RX.surface2,
+                      border: `1px solid ${RX.line}`,
+                    }}
+                  >
+                    <Typography
+                      variant="h6"
+                      sx={{
+                        mb: 1.5,
+                        fontFamily: DISPLAY_FONT,
+                        fontWeight: 600,
+                        color: RX.brand,
+                      }}
                     >
-                      <FormControlLabel
-                        value="requestor"
-                        control={<Radio size="small" />}
-                        label="Your Organization"
+                      <FavoriteIcon
+                        sx={{
+                          mr: 1,
+                          verticalAlign: "bottom",
+                          color: RX.accent,
+                        }}
                       />
-                      <FormControlLabel
-                        value="shared"
-                        control={<Radio size="small" />}
-                        label="Shared"
+                      Support our mission (optional)
+                    </Typography>
+
+                    <Typography variant="body1" sx={{ color: RX.muted, mb: 2 }}>
+                      A contribution helps us sustain the free nonprofit work
+                      behind every event. It funds technical support for
+                      nonprofits, project hosting, and educational resources for
+                      volunteers.
+                    </Typography>
+
+                    <Box sx={{ mb: 1 }}>
+                      <Typography gutterBottom>
+                        Suggested contribution:{" "}
+                        <strong>{formData.donationPercentage}%</strong> of your
+                        event budget (${calculatedDonation.toLocaleString()})
+                      </Typography>
+                      <Slider
+                        value={formData.donationPercentage}
+                        onChange={handleDonationSliderChange}
+                        valueLabelDisplay="auto"
+                        min={0}
+                        max={50}
+                        step={5}
+                        marks={[
+                          { value: 0, label: "0%" },
+                          { value: 20, label: "20%" },
+                          { value: 50, label: "50%" },
+                        ]}
                       />
-                      <FormControlLabel
-                        value="ohack"
-                        control={<Radio size="small" />}
-                        label="Opportunity Hack"
-                      />
-                    </RadioGroup>
+                    </Box>
+
+                    <Box
+                      sx={{
+                        mt: 1,
+                        px: 3,
+                        py: 2,
+                        display: "inline-flex",
+                        flexDirection: "column",
+                        alignItems: "center",
+                        bgcolor: RX.brand,
+                        color: "#fff",
+                        borderRadius: 2,
+                      }}
+                    >
+                      <Typography
+                        variant="h6"
+                        sx={{
+                          color: "#fff",
+                          fontFamily: DISPLAY_FONT,
+                          fontWeight: 600,
+                        }}
+                        align="center"
+                      >
+                        ${calculatedDonation.toLocaleString()}
+                      </Typography>
+                      <Typography variant="body2" align="center">
+                        Estimated contribution
+                      </Typography>
+                    </Box>
                   </Box>
-                </Paper>
-              </Grid>
-            </Grid>
+                )}
 
-            <Alert severity="info" sx={{ mt: 2 }}>
-              <Typography variant="body1" sx={{ fontWeight: 500 }}>
-                💡 Note: Final responsibilities will be agreed upon during our
-                follow-up discussion.
-              </Typography>
-            </Alert>
-          </Box>
-        )}
+                <TextField
+                  fullWidth
+                  margin="normal"
+                  label="Additional Information or Special Requests"
+                  name="additionalInfo"
+                  multiline
+                  rows={4}
+                  value={formData.additionalInfo}
+                  onChange={handleChange}
+                  placeholder="Tell us about your organization's social responsibility goals or any specific areas of impact you're interested in..."
+                />
 
-        {/* Step 5: Budget & Support */}
-        {activeStep === 4 && (
-          <Box>
-            <Typography
-              variant="h5"
-              component="h2"
-              gutterBottom
-              sx={{ fontFamily: DISPLAY_FONT, fontWeight: 600, color: RX.ink }}
-            >
-              {isCorporate ? "Budget & Support" : "Funding & Support"}
-            </Typography>
-
-            <Box sx={{ mb: 4 }}>
-              <Typography
-                variant="h6"
-                gutterBottom
-                sx={{ fontFamily: DISPLAY_FONT, fontWeight: 600 }}
-              >
-                {isCorporate
-                  ? "Estimated event budget"
-                  : "Do you have any funding? (optional)"}
-                <Tooltip
-                  title={
-                    <span style={{ fontSize: "1.2rem" }}>
-                      This helps us tailor the event to your needs. It covers
-                      event organization, travel, materials, and nonprofit
-                      support — it's just an estimate to start the conversation.
-                    </span>
-                  }
-                >
-                  <InfoIcon
-                    fontSize="small"
-                    sx={{ ml: 1, verticalAlign: "middle" }}
-                  />
-                </Tooltip>
-              </Typography>
-
-              {!isCorporate && (
-                <Typography variant="body1" sx={{ color: RX.muted, mb: 1 }}>
-                  Most student-led and community events start with little or no
-                  budget — that's completely normal. Drag to roughly what you
-                  have access to (even $0), and we'll help you find sponsors for
-                  the rest.
-                </Typography>
-              )}
-
-              <Slider
-                value={formData.budget}
-                onChange={handleSliderChange}
-                valueLabelDisplay="auto"
-                min={0}
-                max={50000}
-                step={1000}
-                marks={[
-                  { value: 0, label: "$0" },
-                  { value: 25000, label: "$25k" },
-                  { value: 50000, label: "$50k" },
-                ]}
-                ValueLabelComponent={ValueLabelComponent}
-                sx={{ mb: 2 }}
-              />
-
-              <Typography
-                variant="body1"
-                align="center"
-                sx={{ fontWeight: 600 }}
-              >
-                {isCorporate ? "Suggested budget" : "Funding you have in mind"}:
-                ${formData.budget.toLocaleString()}
-              </Typography>
-
-              {formData.employeeCount && (
-                <Typography
-                  variant="body2"
-                  color="textSecondary"
-                  align="center"
-                  sx={{ mt: 1 }}
-                >
-                  Estimated per-participant cost: $
-                  {calculatePerPersonBudget(
-                    formData.budget,
-                    formData.employeeCount,
-                  )}
-                </Typography>
-              )}
-
-              <Paper
-                elevation={0}
-                sx={{
-                  mt: 3,
-                  p: 3,
-                  bgcolor: RX.surface2,
-                  borderRadius: 2,
-                  border: `1px solid ${RX.line}`,
-                }}
-              >
-                <Typography
-                  variant="h6"
+                <Paper
+                  elevation={0}
                   sx={{
-                    mb: 1,
-                    fontFamily: DISPLAY_FONT,
-                    fontWeight: 600,
-                    color: RX.brand,
-                  }}
-                >
-                  For reference — what a fully-resourced event costs
-                </Typography>
-                <Typography variant="body2" sx={{ mb: 2, color: RX.muted }}>
-                  You don't need any of this lined up to apply. It's just so you
-                  know what's involved.
-                </Typography>
-                <Box component="ul" sx={{ pl: 2, m: 0 }}>
-                  <Box component="li" sx={{ mb: 1 }}>
-                    <Typography variant="body1" sx={{ fontWeight: 500 }}>
-                      $97 per participant - Meals and refreshments (36 hours of
-                      continuous hacking)
-                    </Typography>
-                  </Box>
-                  <Box component="li" sx={{ mb: 1 }}>
-                    <Typography variant="body1" sx={{ fontWeight: 500 }}>
-                      $19 per participant - Swag pack (shirt, hat, stickers)
-                    </Typography>
-                  </Box>
-                  <Box component="li" sx={{ mb: 1 }}>
-                    <Typography variant="body1" sx={{ fontWeight: 500 }}>
-                      Prizes for winning teams and special categories
-                    </Typography>
-                  </Box>
-                  <Box component="li" sx={{ mb: 1 }}>
-                    <Typography variant="body1" sx={{ fontWeight: 500 }}>
-                      Thank-you gifts for judges, mentors, and volunteers
-                    </Typography>
-                  </Box>
-                  <Box component="li">
-                    <Typography variant="body1" sx={{ fontWeight: 500 }}>
-                      Marketing materials and promotional items
-                    </Typography>
-                  </Box>
-                </Box>
-                <Alert severity="info" sx={{ mt: 2 }}>
-                  <Typography variant="body1" sx={{ fontWeight: 500 }}>
-                    ℹ️ Note: Event venue costs are not included and are
-                    typically provided by the host organization.
-                  </Typography>
-                </Alert>
-              </Paper>
-            </Box>
-
-            {/* What every host gets — shown to everyone, no donation pressure */}
-            <Box
-              sx={{
-                p: 3,
-                mb: 4,
-                borderRadius: 2,
-                bgcolor: RX.surface2,
-                border: `1px solid ${RX.line}`,
-              }}
-            >
-              <Typography
-                variant="h6"
-                sx={{
-                  mb: 1.5,
-                  fontFamily: DISPLAY_FONT,
-                  fontWeight: 600,
-                  color: RX.brand,
-                }}
-              >
-                What every host gets from us
-              </Typography>
-              <Typography variant="body1" sx={{ color: RX.muted, mb: 2 }}>
-                Whatever your budget, you don't run this alone. Our team brings:
-              </Typography>
-              <Grid container spacing={2}>
-                <Grid size={{ xs: 12, md: 6 }}>
-                  <Box sx={{ display: "flex", mb: 1 }}>
-                    <CheckCircleIcon
-                      sx={{
-                        color: theme.palette.success.main,
-                        mr: 1,
-                        fontSize: 20,
-                      }}
-                    />
-                    <Typography variant="body2">
-                      Event coordination and a planning playbook
-                    </Typography>
-                  </Box>
-                  <Box sx={{ display: "flex", mb: 1 }}>
-                    <CheckCircleIcon
-                      sx={{
-                        color: theme.palette.success.main,
-                        mr: 1,
-                        fontSize: 20,
-                      }}
-                    />
-                    <Typography variant="body2">
-                      Mentors and judges from our community
-                    </Typography>
-                  </Box>
-                </Grid>
-                <Grid size={{ xs: 12, md: 6 }}>
-                  <Box sx={{ display: "flex", mb: 1 }}>
-                    <CheckCircleIcon
-                      sx={{
-                        color: theme.palette.success.main,
-                        mr: 1,
-                        fontSize: 20,
-                      }}
-                    />
-                    <Typography variant="body2">
-                      Marketing support for your event
-                    </Typography>
-                  </Box>
-                  <Box sx={{ display: "flex", mb: 1 }}>
-                    <CheckCircleIcon
-                      sx={{
-                        color: theme.palette.success.main,
-                        mr: 1,
-                        fontSize: 20,
-                      }}
-                    />
-                    <Typography variant="body2">
-                      Access to our vetted nonprofit network
-                    </Typography>
-                  </Box>
-                </Grid>
-              </Grid>
-            </Box>
-
-            {/* Optional contribution — companies only */}
-            {isCorporate && (
-              <Box
-                sx={{
-                  p: 3,
-                  mb: 4,
-                  borderRadius: 2,
-                  bgcolor: RX.surface2,
-                  border: `1px solid ${RX.line}`,
-                }}
-              >
-                <Typography
-                  variant="h6"
-                  sx={{
-                    mb: 1.5,
-                    fontFamily: DISPLAY_FONT,
-                    fontWeight: 600,
-                    color: RX.brand,
-                  }}
-                >
-                  <FavoriteIcon
-                    sx={{ mr: 1, verticalAlign: "bottom", color: RX.accent }}
-                  />
-                  Support our mission (optional)
-                </Typography>
-
-                <Typography variant="body1" sx={{ color: RX.muted, mb: 2 }}>
-                  A contribution helps us sustain the free nonprofit work behind
-                  every event. It funds technical support for nonprofits,
-                  project hosting, and educational resources for volunteers.
-                </Typography>
-
-                <Box sx={{ mb: 1 }}>
-                  <Typography gutterBottom>
-                    Suggested contribution:{" "}
-                    <strong>{formData.donationPercentage}%</strong> of your
-                    event budget (${calculatedDonation.toLocaleString()})
-                  </Typography>
-                  <Slider
-                    value={formData.donationPercentage}
-                    onChange={handleDonationSliderChange}
-                    valueLabelDisplay="auto"
-                    min={0}
-                    max={50}
-                    step={5}
-                    marks={[
-                      { value: 0, label: "0%" },
-                      { value: 20, label: "20%" },
-                      { value: 50, label: "50%" },
-                    ]}
-                  />
-                </Box>
-
-                <Box
-                  sx={{
-                    mt: 1,
-                    px: 3,
-                    py: 2,
-                    display: "inline-flex",
-                    flexDirection: "column",
-                    alignItems: "center",
-                    bgcolor: RX.brand,
-                    color: "#fff",
+                    mt: 4,
+                    p: 3,
+                    bgcolor: RX.surface2,
+                    border: `1px solid ${RX.line}`,
                     borderRadius: 2,
                   }}
                 >
                   <Typography
                     variant="h6"
                     sx={{
-                      color: "#fff",
+                      mb: 2.5,
                       fontFamily: DISPLAY_FONT,
                       fontWeight: 600,
+                      color: RX.ink,
                     }}
-                    align="center"
                   >
-                    ${calculatedDonation.toLocaleString()}
+                    A couple of quick agreements
                   </Typography>
-                  <Typography variant="body2" align="center">
-                    Estimated contribution
-                  </Typography>
-                </Box>
+
+                  <Box sx={{ mb: 2 }}>
+                    <FormControlLabel
+                      control={
+                        <Checkbox
+                          checked={formData.agreeToContact}
+                          onChange={handleCheckboxChange}
+                          name="agreeToContact"
+                          size="large"
+                        />
+                      }
+                      label={
+                        <Typography variant="body1" sx={{ fontWeight: 500 }}>
+                          I agree to be contacted by the Opportunity Hack team
+                          to discuss my request
+                        </Typography>
+                      }
+                    />
+                    {errors.agreeToContact && (
+                      <Typography
+                        color="error"
+                        variant="body2"
+                        display="block"
+                        sx={{ mt: 1, fontWeight: 600 }}
+                      >
+                        {errors.agreeToContact}
+                      </Typography>
+                    )}
+                  </Box>
+
+                  <Box>
+                    <FormControlLabel
+                      control={
+                        <Checkbox
+                          checked={formData.agreeToTimeline}
+                          onChange={handleCheckboxChange}
+                          name="agreeToTimeline"
+                          size="large"
+                        />
+                      }
+                      label={
+                        <Typography variant="body1" sx={{ fontWeight: 500 }}>
+                          I understand that hackathons require at least 2 months
+                          of preparation time for optimal success
+                        </Typography>
+                      }
+                    />
+                    {errors.agreeToTimeline && (
+                      <Typography
+                        color="error"
+                        variant="body2"
+                        display="block"
+                        sx={{ mt: 1, fontWeight: 600 }}
+                      >
+                        {errors.agreeToTimeline}
+                      </Typography>
+                    )}
+                  </Box>
+                </Paper>
               </Box>
             )}
 
-            <TextField
-              fullWidth
-              margin="normal"
-              label="Additional Information or Special Requests"
-              name="additionalInfo"
-              multiline
-              rows={4}
-              value={formData.additionalInfo}
-              onChange={handleChange}
-              placeholder="Tell us about your organization's social responsibility goals or any specific areas of impact you're interested in..."
-            />
-
-            <Paper
-              elevation={0}
+            {/* Navigation buttons */}
+            <Box
               sx={{
-                mt: 4,
-                p: 3,
-                bgcolor: RX.surface2,
-                border: `1px solid ${RX.line}`,
-                borderRadius: 2,
+                display: "flex",
+                justifyContent: "space-between",
+                mt: 5,
+                gap: 2,
               }}
             >
-              <Typography
-                variant="h6"
+              <Button
+                variant="outlined"
+                onClick={handleBack}
+                disabled={activeStep === 0}
+                size="large"
+                sx={{ minWidth: 100 }}
+              >
+                Back
+              </Button>
+
+              <Button
+                variant="contained"
+                color="primary"
+                onClick={handleNext}
+                endIcon={
+                  activeStep === steps.length - 1 ? (
+                    <CheckCircleIcon />
+                  ) : (
+                    <ArrowForwardIcon />
+                  )
+                }
+                disabled={isSubmitting}
+                size="large"
                 sx={{
-                  mb: 2.5,
-                  fontFamily: DISPLAY_FONT,
+                  minWidth: 160,
                   fontWeight: 600,
-                  color: RX.ink,
+                  fontSize: "1.1rem",
+                  py: 1.5,
                 }}
               >
-                A couple of quick agreements
-              </Typography>
-
-              <Box sx={{ mb: 2 }}>
-                <FormControlLabel
-                  control={
-                    <Checkbox
-                      checked={formData.agreeToContact}
-                      onChange={handleCheckboxChange}
-                      name="agreeToContact"
-                      size="large"
-                    />
-                  }
-                  label={
-                    <Typography variant="body1" sx={{ fontWeight: 500 }}>
-                      I agree to be contacted by the Opportunity Hack team to
-                      discuss my request
-                    </Typography>
-                  }
-                />
-                {errors.agreeToContact && (
-                  <Typography
-                    color="error"
-                    variant="body2"
-                    display="block"
-                    sx={{ mt: 1, fontWeight: 600 }}
-                  >
-                    {errors.agreeToContact}
-                  </Typography>
+                {activeStep === steps.length - 1 ? (
+                  isSubmitting ? (
+                    <CircularProgress size={24} color="inherit" />
+                  ) : isEdit ? (
+                    "Update Request"
+                  ) : (
+                    "Submit Request"
+                  )
+                ) : (
+                  "Continue"
                 )}
-              </Box>
-
-              <Box>
-                <FormControlLabel
-                  control={
-                    <Checkbox
-                      checked={formData.agreeToTimeline}
-                      onChange={handleCheckboxChange}
-                      name="agreeToTimeline"
-                      size="large"
-                    />
-                  }
-                  label={
-                    <Typography variant="body1" sx={{ fontWeight: 500 }}>
-                      I understand that hackathons require at least 2 months of
-                      preparation time for optimal success
-                    </Typography>
-                  }
-                />
-                {errors.agreeToTimeline && (
-                  <Typography
-                    color="error"
-                    variant="body2"
-                    display="block"
-                    sx={{ mt: 1, fontWeight: 600 }}
-                  >
-                    {errors.agreeToTimeline}
-                  </Typography>
-                )}
-              </Box>
-            </Paper>
-          </Box>
+              </Button>
+            </Box>
+          </>
         )}
-
-        {/* Navigation buttons */}
-        <Box
-          sx={{
-            display: "flex",
-            justifyContent: "space-between",
-            mt: 5,
-            gap: 2,
-          }}
-        >
-          <Button
-            variant="outlined"
-            onClick={handleBack}
-            disabled={activeStep === 0}
-            size="large"
-            sx={{ minWidth: 100 }}
-          >
-            Back
-          </Button>
-
-          <Button
-            variant="contained"
-            color="primary"
-            onClick={handleNext}
-            endIcon={
-              activeStep === steps.length - 1 ? (
-                <CheckCircleIcon />
-              ) : (
-                <ArrowForwardIcon />
-              )
-            }
-            disabled={isSubmitting}
-            size="large"
-            sx={{
-              minWidth: 160,
-              fontWeight: 600,
-              fontSize: "1.1rem",
-              py: 1.5,
-            }}
-          >
-            {activeStep === steps.length - 1 ? (
-              isSubmitting ? (
-                <CircularProgress size={24} color="inherit" />
-              ) : isEdit ? (
-                "Update Request"
-              ) : (
-                "Submit Request"
-              )
-            ) : (
-              "Continue"
-            )}
-          </Button>
-        </Box>
       </Paper>
 
       <Snackbar

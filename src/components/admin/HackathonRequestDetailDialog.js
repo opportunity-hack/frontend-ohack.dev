@@ -339,6 +339,12 @@ const HackathonRequestDetailDialog = ({ open, onClose, request, onSave, accessTo
               <Field label="Budget" value={request.budget ? `$${Number(request.budget).toLocaleString()}` : "-"} />
             </Grid>
             <Grid size={{ xs: 12, sm: 4 }}>
+              <Field
+                label="College/Dept Funding (e.g. ASU Dean's Funding)"
+                value={request.hasCollegeFunding === "yes" ? "Yes" : request.hasCollegeFunding === "no" ? "No" : request.hasCollegeFunding === "unsure" ? "Not sure" : "-"}
+              />
+            </Grid>
+            <Grid size={{ xs: 12, sm: 4 }}>
               <Field label="Donation Percentage" value={request.donationPercentage != null ? `${request.donationPercentage}%` : "-"} />
             </Grid>
             <Grid size={{ xs: 12, sm: 4 }}>
