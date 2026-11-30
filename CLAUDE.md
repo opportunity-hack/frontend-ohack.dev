@@ -1097,7 +1097,7 @@ Plan: `docs/plans/giveaways-overhaul-2026-11.md`. Backend `api/giveaways/` (coll
 
 ## Host request form (`/hack/request`, Nov 2026)
 
-`HackathonRequestForm`: budget default comes from `defaultBudgetFor(organizationType)` ($15,000 corporate, else $0) and follows the host type only while untouched. Call dates are optional (clearable). Create mode autosaves to localStorage `ohack-hack-request-draft-v1` (never edit mode, never an untouched form); a restored draft shows a notice with Start over, and stale call dates are dropped. `onSubmit` must resolve to the new request id — it drives the success panel and its edit link. Submit also fires GA `hackathon_request_submit`.
+`HackathonRequestForm`: budget default comes from `defaultBudgetFor(organizationType)` ($15,000 corporate, else $0) and follows the host type only while untouched. University hosts are asked `hasCollegeFunding` (yes/no/unsure — ASU Fulton's "Dean's Funding"); yes starts the budget at $8,000. New form keys must also go in backend `HACKATHON_REQUEST_EDITABLE_FIELDS` or edits drop them. Call dates are optional (clearable). Create mode autosaves to localStorage `ohack-hack-request-draft-v1` (never edit mode, never an untouched form); a restored draft shows a notice with Start over, and stale call dates are dropped. `onSubmit` must resolve to the new request id — it drives the success panel and its edit link. Submit also fires GA `hackathon_request_submit`.
 
 ## Hearts & Rewards (Aug 2026 — profile tab 1 + navbar status)
 

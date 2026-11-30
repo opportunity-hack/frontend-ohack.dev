@@ -30,6 +30,7 @@ import {
   RadioGroup,
   Radio,
   FormLabel,
+  FormHelperText,
   FormGroup,
   Link,
   useMediaQuery,
@@ -149,8 +150,18 @@ const RUNBOOK_URL =
 const DRAFT_KEY = "ohack-hack-request-draft-v1";
 // Where the budget slider starts for each kind of host: companies usually
 // come with a budget; student and community hosts usually start at $0.
-const defaultBudgetFor = (organizationType) =>
-  organizationType === "corporate" ? 15000 : 0;
+// The exception is a campus club with an annual budget from its college —
+// at ASU's Fulton Schools of Engineering that's Dean's Funding, which
+// Fulton Student Organizations like SoDA and WiCS apply for, and it
+// typically runs around $8,000.
+const COLLEGE_FUNDED_CLUB_BUDGET = 8000;
+const defaultBudgetFor = ({ organizationType, hasCollegeFunding }) => {
+  if (organizationType === "corporate") return 15000;
+  if (organizationType === "university" && hasCollegeFunding === "yes") {
+    return COLLEGE_FUNDED_CLUB_BUDGET;
+  }
+  return 0;
+};
 
 const DRAFT_DATE_FIELDS = [
   "expectedHackathonDate",
@@ -258,7 +269,9 @@ const HackathonRequestForm = ({ initialData, onSubmit, isEdit = false }) => {
       // slider starts there. Picking "corporate" bumps it to the usual
       // $15,000 starting point (see defaultBudgetFor / handleChange); the
       // slider still wins over the default whenever the user touches it.
-      budget: defaultBudgetFor("university"),
+      budget: 0,
+      // University hosts only: "yes" | "no" | "unsure" | "" (not answered).
+      hasCollegeFunding: "",
       donationPercentage: 20, // Default suggested donation percentage
       additionalInfo: "",
 
@@ -394,10 +407,10 @@ const HackathonRequestForm = ({ initialData, onSubmit, isEdit = false }) => {
       // while the budget is still the previous type's default — once the
       // user has moved the slider, their number wins.
       if (
-        name === "organizationType" &&
-        prevData.budget === defaultBudgetFor(prevData.organizationType)
+        (name === "organizationType" || name === "hasCollegeFunding") &&
+        prevData.budget === defaultBudgetFor(prevData)
       ) {
-        nextData.budget = defaultBudgetFor(value);
+        nextData.budget = defaultBudgetFor(nextData);
       }
       return nextData;
     });
@@ -2336,6 +2349,47 @@ const HackathonRequestForm = ({ initialData, onSubmit, isEdit = false }) => {
                       you have access to (even $0), and we'll help you find
                       sponsors for the rest.
                     </Typography>
+                  )}
+
+                  {formData.organizationType === "university" && (
+                    <FormControl component="fieldset" sx={{ mt: 1, mb: 2 }}>
+                      <FormLabel
+                        id="college-funding-label"
+                        sx={{ color: RX.ink, fontWeight: 600 }}
+                      >
+                        Does your club get a budget from your college or
+                        department?
+                      </FormLabel>
+                      <FormHelperText sx={{ mx: 0, mb: 0.5 }}>
+                        At ASU&apos;s Fulton Schools of Engineering this is
+                        Dean&apos;s Funding. If you have it, we&apos;ll start
+                        the slider at a typical club budget — adjust it to
+                        yours.
+                      </FormHelperText>
+                      <RadioGroup
+                        row
+                        aria-labelledby="college-funding-label"
+                        name="hasCollegeFunding"
+                        value={formData.hasCollegeFunding || ""}
+                        onChange={handleChange}
+                      >
+                        <FormControlLabel
+                          value="yes"
+                          control={<Radio />}
+                          label="Yes"
+                        />
+                        <FormControlLabel
+                          value="no"
+                          control={<Radio />}
+                          label="No"
+                        />
+                        <FormControlLabel
+                          value="unsure"
+                          control={<Radio />}
+                          label="Not sure"
+                        />
+                      </RadioGroup>
+                    </FormControl>
                   )}
 
                   <Slider

@@ -1,5 +1,5 @@
 import React from "react";
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import HackathonRequestForm from "../HackathonRequestForm";
 
@@ -92,6 +92,38 @@ describe("HackathonRequestForm quick wins", () => {
     expect(
       await screen.findByText("Funding you have in mind: $0"),
     ).toBeInTheDocument();
+  });
+
+  it("starts a college-funded club at $8,000 and goes back to $0 on No", async () => {
+    const user = userEvent.setup();
+    renderForm();
+    await goToStep5(user);
+
+    const funding = screen.getByRole("radiogroup", {
+      name: /budget from your college or department/,
+    });
+    await user.click(within(funding).getByRole("radio", { name: "Yes" }));
+    expect(
+      await screen.findByText("Funding you have in mind: $8,000"),
+    ).toBeInTheDocument();
+
+    await user.click(within(funding).getByRole("radio", { name: "No" }));
+    expect(
+      await screen.findByText("Funding you have in mind: $0"),
+    ).toBeInTheDocument();
+  });
+
+  it("does not ask a company about college funding", async () => {
+    const user = userEvent.setup();
+    renderForm();
+    await user.click(screen.getByRole("radio", { name: /Company/ }));
+    await goToStep5(user, /Organization name/);
+
+    expect(
+      screen.queryByRole("radiogroup", {
+        name: /budget from your college or department/,
+      }),
+    ).not.toBeInTheDocument();
   });
 
   it("lets step 2 through with no call date picked", async () => {
