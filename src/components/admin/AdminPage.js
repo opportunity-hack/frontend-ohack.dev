@@ -65,7 +65,9 @@ const AdminPage = ({ title, children, snackbar, onSnackbarClose, isAdmin }) => {
         minHeight: "100vh",
         backgroundColor: "#f5f5f5",
         pb: 4,
-        pt: isMobile ? 0 : 2,
+        // Clear the fixed site NavBar (57 / 65 / 81px tall) so the admin nav
+        // and title never sit underneath it.
+        pt: { xs: "56px", sm: "64px", md: "72px" },
         // Highest-level horizontal-overflow clip. Prevents any deep child
         // from widening the document body past the viewport (which was
         // shifting the entire AdminPage card sideways between sections —

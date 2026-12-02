@@ -57,7 +57,7 @@ export const COMPLETION_ITEMS = [
     slug: "deployed",
     label: "Deployed",
     icon: <CloudIcon />,
-    blurb: "Code is live in production (AWS, fly.io, GCP).",
+    blurb: "All P0 Must Do requirements are live in production (AWS, fly.io, GCP).",
   },
   {
     slug: "nonprofit_signoff",
