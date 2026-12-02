@@ -22,7 +22,7 @@ const dod = [
 
 const info = [
   { t: "Open-source solution", d: "All code is open-sourced under the MIT license — free to use, modify, and distribute, even commercially." },
-  { t: "Hosting costs", d: "Opportunity Hack covers initial hosting up to $15/month and up to $250 in one-time costs. Nonprofits may cover more as a project grows." },
+  { t: "Hosting costs", d: "Opportunity Hack covers initial hosting up to $20/month and up to $250 in one-time costs. Nonprofits may cover more as a project grows." },
   { t: "Ongoing support", d: "We offer quarterly check-ins for maintenance and updates, and try to find volunteers through our network for urgent needs in between." },
   { t: "Profit sharing", d: "If the solution generates profit, 50% is shared with the nonprofit — encouraging sustainability and continued development." },
 ];
