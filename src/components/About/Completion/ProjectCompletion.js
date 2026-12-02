@@ -11,7 +11,7 @@ import { RefinedRoot, RefinedFonts, Eyebrow, Arrow } from "../../design/refined"
 const track = (name) => trackEvent("click_project_completion_button", name);
 
 const dod = [
-  { t: "Deployed", d: "Code must be deployed to a production environment (AWS, fly.io, Google Cloud) so others can use it — not only on local machines." },
+  { t: "Deployed", d: "All P0 Must Do requirements are deployed to a production environment (AWS, fly.io, Google Cloud) so others can use them — not only on local machines." },
   { t: "Nonprofit signoff", d: "The nonprofit partner agrees the software meets their requirements and is usable for their needs.", link: { href: "https://docs.google.com/document/d/1_B5uRZ7bOwYRfhK9SiSQ9uYUhaU9jmmhyO9LhDvFY1Q/edit#bookmark=id.c05tj14rfvg6", label: "View example", track: "example_nonprofit_signoff" } },
   { t: "Login details for testing", d: "Provide any login credentials for the deployed app to facilitate testing. Share over Slack or email; they should be changeable after the project ends." },
   { t: "Code updated", d: "All code lives in the designated GitHub repository — including docs, README, and comments — in a single repository for easy access." },
