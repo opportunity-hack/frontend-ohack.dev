@@ -61,7 +61,8 @@ const OnboardingDialog = () => {
     const hasSeenDialog = localStorage.getItem('ohack_onboarding_dialog_dismissed');
     const hasStartedOnboarding = localStorage.getItem('ohack_onboarding_started');
     const hasCompletedOnboarding = localStorage.getItem('ohack_onboarding_completed');
-    const isOnboardingPage = router.pathname === '/onboarding';
+    // /learn is used by students in class - never interrupt them with this dialog.
+    const isOnboardingPage = router.pathname === '/onboarding' || router.pathname.startsWith('/learn');
     
     // Only show dialog if:
     // 1. User hasn't dismissed it before
