@@ -1,7 +1,13 @@
 import React from "react";
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import ClassroomLive, { POLL_MS } from "../admin/ClassroomLive";
-import { clearRoster, getLearnConfig, getRoster, setKillSwitch } from "../../../lib/learnApi";
+import {
+  clearRoster,
+  getGatewayUsage,
+  getLearnConfig,
+  getRoster,
+  setKillSwitch,
+} from "../../../lib/learnApi";
 import { ApiError } from "../../../lib/teamDashboardApi";
 
 jest.mock("../../../lib/learnApi", () => ({
@@ -10,16 +16,22 @@ jest.mock("../../../lib/learnApi", () => ({
   getRoster: jest.fn(),
   clearRoster: jest.fn(),
   setKillSwitch: jest.fn(),
+  getGatewayUsage: jest.fn(),
 }));
 
 const CONFIG = {
   disabled: false,
   env_disabled: false,
   effective: "on",
-  events: [{ slug: "test-class", lesson: "story" }],
+  events: [{ slug: "test-class", name: "Test class", lesson: "story", source: "admin", updated_at: null }],
+  lessons: [{ slug: "story", levels: 5 }],
   gateway_configured: true,
+  gateway: { source: "admin", can_create: true, alias: "learn-classroom-x", max_budget: 5 },
   token_secret_configured: true,
-  models: ["model-a", "model-b"],
+  token_secret_source: "admin",
+  models: ["gpt-oss-120b", "kimi-k2.7-code"],
+  models_source: "default",
+  model_choices: ["gpt-oss-120b", "kimi-k2.7-code", "muse-spark"],
 };
 const NOW = "2026-12-11T18:00:00+00:00";
 const student = (id, over = {}) => ({
@@ -67,6 +79,7 @@ beforeEach(() => {
   jest.useFakeTimers();
   jest.clearAllMocks();
   getLearnConfig.mockResolvedValue(CONFIG);
+  getGatewayUsage.mockResolvedValue({ available: false, spend: null, max_budget: null });
   getRoster.mockResolvedValue(roster([student("Ada"), student("Bo", { help: true })]));
 });
 afterEach(() => jest.useRealTimers());
@@ -161,12 +174,12 @@ describe("ClassroomLive", () => {
     expect(screen.getByRole("switch", { name: "Classroom on or off" })).toBeDisabled();
   });
 
-  test("the setup checklist names what is missing, never a secret value", async () => {
-    getLearnConfig.mockResolvedValue({ ...CONFIG, gateway_configured: false });
+  test("the status card says what is ready and points at Set up for what is not", async () => {
+    getLearnConfig.mockResolvedValue({ ...CONFIG, gateway_configured: false, gateway: { source: null, can_create: true } });
     await mount();
-    expect(screen.getByText(/✗ AI gateway key \(LEARN_GATEWAY_KEY\)/)).toBeInTheDocument();
-    expect(screen.getByText(/✓ Class sign-in secret/)).toBeInTheDocument();
-    expect(screen.getByText("AI models, in order: model-a, model-b")).toBeInTheDocument();
+    expect(screen.getByText("✓ Classes ready: Test class")).toBeInTheDocument();
+    expect(screen.getByText("✗ No AI key yet - create one under Set up")).toBeInTheDocument();
+    expect(document.body.textContent).not.toMatch(/fly secrets|LEARN_EVENTS|LEARN_TOKEN_SECRET/);
   });
 
   test("Clear roster asks first, then clears that class", async () => {
@@ -194,6 +207,7 @@ describe("ClassroomLive", () => {
     getLearnConfig.mockResolvedValue({ ...CONFIG, events: [] });
     await mount();
     expect(screen.getByText(/No class is set up yet/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Add a class" })).toBeVisible(); // Set up starts open
     expect(getRoster).not.toHaveBeenCalled();
   });
 });

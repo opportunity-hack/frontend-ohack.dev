@@ -33,6 +33,7 @@ import {
   setKillSwitch,
 } from "../../../lib/learnApi";
 import { agoLabel, levelColumns, needsHelpCount, sortClassroom, TIER } from "./classroomSort";
+import ClassroomSetup from "./ClassroomSetup";
 
 export const POLL_MS = 3000;
 
@@ -238,14 +239,12 @@ function KillSwitchCard({ config, busy, onToggle }) {
       <Stack spacing={0.25} sx={{ mt: 2 }}>
         <Check ok={config.events.length > 0}>
           {config.events.length > 0
-            ? `Class passcodes set up: ${config.events.map((e) => e.slug).join(", ")}`
-            : "No class passcode is set up (LEARN_EVENTS)"}
+            ? `Classes ready: ${config.events.map((e) => e.name).join(", ")}`
+            : "No class yet - add one under Set up"}
         </Check>
-        <Check ok={config.token_secret_configured}>Class sign-in secret (LEARN_TOKEN_SECRET)</Check>
-        <Check ok={config.gateway_configured}>AI gateway key (LEARN_GATEWAY_KEY)</Check>
-        <Typography variant="body2" color="text.secondary">
-          AI models, in order: {config.models.join(", ")}
-        </Typography>
+        <Check ok={config.gateway_configured}>
+          {config.gateway_configured ? "AI is ready for Level 5" : "No AI key yet - create one under Set up"}
+        </Check>
       </Stack>
       <Dialog open={confirm !== null} onClose={() => setConfirm(null)}>
         <DialogTitle>{confirm ? "Turn the classroom off?" : "Turn the classroom back on?"}</DialogTitle>
@@ -294,7 +293,6 @@ export default function ClassroomLive({ accessToken, orgId, onSnack }) {
     try {
       const next = await getLearnConfig(authRef.current);
       setConfig(next);
-      setEvent((current) => current || (next.events[0] && next.events[0].slug) || "");
     } catch (err) {
       setConfigError(true);
     }
@@ -303,6 +301,15 @@ export default function ClassroomLive({ accessToken, orgId, onSnack }) {
   useEffect(() => {
     if (hasAuth) loadConfig();
   }, [hasAuth, loadConfig]);
+
+  // Keep the picked class real: classes are added and deleted on this page.
+  const slugs = config ? config.events.map((e) => e.slug).join("|") : "";
+  useEffect(() => {
+    if (!config) return;
+    setEvent((current) =>
+      config.events.some((e) => e.slug === current) ? current : (config.events[0] && config.events[0].slug) || ""
+    );
+  }, [slugs]); // keyed on the list of slugs, not the config object
 
   const { roster, stale, updatedAt, loaded, refresh } = useRoster({
     event,
@@ -351,14 +358,16 @@ export default function ClassroomLive({ accessToken, orgId, onSnack }) {
   if (!config) return <Typography color="text.secondary">Loading the classroom…</Typography>;
 
   const counts = (roster && roster.counts) || { joined: 0, active: 0 };
+  const picked = config.events.find((e) => e.slug === event);
+  const className = picked ? picked.name : event;
   return (
     <Stack spacing={3}>
       <KillSwitchCard config={config} busy={busy} onToggle={toggle} />
+      <ClassroomSetup config={config} authRef={authRef} onConfig={setConfig} onSnack={onSnack} />
 
       {config.events.length === 0 ? (
         <Alert severity="info">
-          No class is set up yet. Add a passcode with <code>scripts/learn_hash_passcode.py</code> on the
-          backend and set the LEARN_EVENTS secret.
+          No class is set up yet. Add one under “Set up” above - it takes a name and a passcode.
         </Alert>
       ) : (
         <>
@@ -368,7 +377,7 @@ export default function ClassroomLive({ accessToken, orgId, onSnack }) {
               <Select labelId="learn-class-label" label="Class" value={event} onChange={(e) => setEvent(e.target.value)}>
                 {config.events.map((e) => (
                   <MenuItem key={e.slug} value={e.slug}>
-                    {e.slug} · {e.lesson}
+                    {e.name}
                   </MenuItem>
                 ))}
               </Select>
@@ -422,7 +431,7 @@ export default function ClassroomLive({ accessToken, orgId, onSnack }) {
         <DialogTitle>Clear this class's roster?</DialogTitle>
         <DialogContent>
           <DialogContentText>
-            Removes every student from the list for “{event}” - use it between class periods.
+            Removes every student from the list for “{className}” - use it between class periods.
             Anyone still working reappears within 20 seconds. Nothing on their screen changes.
           </DialogContentText>
         </DialogContent>

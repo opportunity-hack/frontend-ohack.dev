@@ -81,3 +81,38 @@ export const clearRoster = (event, auth) =>
 
 export const setKillSwitch = (disabled, auth) =>
   request("/api/learn/admin/kill-switch", { method: "POST", body: { disabled }, ...admin(auth) });
+
+// Setting a class up — all from /admin/learn, no server secrets to edit. Each
+// call answers with the fresh settings (`getLearnConfig` shape).
+
+/** Add a class (no `slug`) or change one. A blank passcode on an edit keeps the current one. */
+export const saveClass = ({ slug, name, lesson, passcode }, auth) =>
+  request("/api/learn/admin/classes", {
+    method: "POST",
+    body: { ...(slug ? { slug } : {}), name, lesson, ...(passcode ? { passcode } : {}) },
+    ...admin(auth),
+  });
+
+export const deleteClass = (slug, auth) =>
+  request("/api/learn/admin/classes/delete", { method: "POST", body: { slug }, ...admin(auth) });
+
+export const endAllSessions = (auth) =>
+  request("/api/learn/admin/sessions/end", { method: "POST", body: {}, ...admin(auth) });
+
+export const setLearnModels = (models, auth) =>
+  request("/api/learn/admin/models", { method: "POST", body: { models }, ...admin(auth) });
+
+/** Asks the AI gateway for a key with a spending limit; can take a while. */
+export const createGatewayKey = (budget, auth) =>
+  request("/api/learn/admin/gateway-key", {
+    method: "POST",
+    body: { budget },
+    ...admin(auth),
+    timeoutMs: 45000,
+  });
+
+export const getGatewayUsage = (auth) => request("/api/learn/admin/gateway-key/usage", admin(auth));
+
+/** One real story per model, one after another — allow a minute. */
+export const testLearnAi = (auth) =>
+  request("/api/learn/admin/ai-test", { method: "POST", body: {}, ...admin(auth), timeoutMs: 70000 });
