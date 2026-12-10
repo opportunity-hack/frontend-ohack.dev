@@ -241,6 +241,16 @@ function Workspace({ lesson, session, onSessionLost, onDisabled, onLeave }) {
         >
           <span aria-hidden="true">✋</span> {help ? "Help is on the way - tap to cancel" : "I need help"}
         </button>
+        <button
+          type="button"
+          className="learn-tool"
+          title="Ctrl + / (⌘ + / on a Mac)"
+          // Keep the cursor and the selection in the code box.
+          onMouseDown={(e) => e.preventDefault()}
+          onClick={() => editorRef.current && editorRef.current.toggleComment()}
+        >
+          <span aria-hidden="true">#</span> Add / remove #
+        </button>
         <span style={{ flex: 1 }} />
         {confirmReset ? (
           <span role="group" aria-label="Reset code" style={{ display: "inline-flex", gap: 8, alignItems: "center" }}>
@@ -288,8 +298,10 @@ function Workspace({ lesson, session, onSessionLost, onDisabled, onLeave }) {
             errorLine={lastError && state === "error" ? lastError.line : null}
           />
           <p style={{ margin: "8px 0 0", fontSize: 13.5, color: "var(--muted)" }}>
-            To turn a line on, delete the <code>#</code> <em>and the space after it</em>. Run with the
-            green button or Ctrl + Enter.
+            To turn a line on, delete the <code>#</code> <em>and the space after it</em>. For many
+            lines at once: select them, then press <kbd>Ctrl</kbd> + <kbd>/</kbd> (<kbd>⌘</kbd> +{" "}
+            <kbd>/</kbd> on a Mac) or the <strong>Add / remove #</strong> button. Select only the
+            code lines, not the notes above them. Run with the green button or Ctrl + Enter.
           </p>
         </div>
         <div>

@@ -1,5 +1,6 @@
 import React, { forwardRef, useImperativeHandle, useMemo, useRef } from "react";
 import { FONT_MONO } from "../../../styles/fonts";
+import toggleComment from "./toggleComment";
 
 const LINE_HEIGHT = 22;
 const PAD = 12;
@@ -16,9 +17,11 @@ const shared = {
 /**
  * A plain code box with line numbers. Deliberately a <textarea>: nothing to
  * download, works on a school Chromebook, and screen readers understand it.
- * Tab types four spaces (Shift+Tab leaves the box); Ctrl/⌘ + Enter runs.
+ * Tab types four spaces (Shift+Tab leaves the box); Ctrl/⌘ + Enter runs;
+ * Ctrl/⌘ + / comments or uncomments every selected line (see toggleComment.js).
  *
  * ref.scrollToText(text) scrolls to the first line containing `text`.
+ * ref.toggleComment() does the same as Ctrl/⌘ + / on the current selection.
  */
 const CodeEditor = forwardRef(function CodeEditor(
   { value, onChange, onRun, errorLine, label = "Your Python code", height = "min(68vh, 640px)" },
@@ -28,9 +31,34 @@ const CodeEditor = forwardRef(function CodeEditor(
   const gutterRef = useRef(null);
   const lineCount = useMemo(() => value.split("\n").length, [value]);
 
+  // Swap the selected lines through the browser's own "type this text" command
+  // when it exists, so Ctrl/⌘ + Z undoes it. Otherwise set the value directly.
+  const toggleSelectedLines = () => {
+    const area = areaRef.current;
+    if (!area) return;
+    const result = toggleComment(area.value, area.selectionStart, area.selectionEnd);
+    if (!result.changed) return;
+    area.focus();
+    let typed = false;
+    try {
+      area.setSelectionRange(result.from, result.to);
+      typed =
+        result.replacement !== "" &&
+        typeof document.execCommand === "function" &&
+        document.execCommand("insertText", false, result.replacement);
+    } catch (e) {
+      typed = false;
+    }
+    if (!typed) onChange(result.value);
+    requestAnimationFrame(() => {
+      area.setSelectionRange(result.selectionStart, result.selectionEnd);
+    });
+  };
+
   useImperativeHandle(
     ref,
     () => ({
+      toggleComment: toggleSelectedLines,
       scrollToText(text) {
         const at = value.indexOf(text);
         if (at < 0 || !areaRef.current) return;
@@ -52,6 +80,11 @@ const CodeEditor = forwardRef(function CodeEditor(
     if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
       event.preventDefault();
       if (onRun) onRun();
+      return;
+    }
+    if ((event.key === "/" || event.code === "Slash") && (event.metaKey || event.ctrlKey) && !event.altKey) {
+      event.preventDefault();
+      toggleSelectedLines();
       return;
     }
     if (event.key === "Tab" && !event.shiftKey && !event.metaKey && !event.ctrlKey && !event.altKey) {
@@ -136,7 +169,8 @@ const CodeEditor = forwardRef(function CodeEditor(
       />
       <span id="learn-editor-hint" style={{ position: "absolute", left: -9999 }}>
         Tab types four spaces. Press Shift and Tab to leave the code box. Control or Command plus
-        Enter runs your code.
+        Enter runs your code. Control or Command plus slash adds or removes the # on every selected
+        line.
       </span>
     </div>
   );
