@@ -40,6 +40,13 @@ SLACK_WEBHOOK BACKEND_NEWS_TOKEN GCLOUD_CDN_BUCKET CDN_SERVER GOOGLE_APPLICATION
 RESEND_WELCOME_EMAIL_KEY README_API_KEY BACKEND_PRAISE_TOKEN NEXT_PUBLIC_OPENAI_API_KEY
 GITHUB_TOKEN RESEND_EMAIL_STATUS_KEY SENTRY_DSN GATEWAY_KEY_ENCRYPTION_KEY LITELLM_MASTER_KEY`.
 
+**Classroom (`/learn`, Dec 2026) — not set anywhere yet; Greg adds them to staging, then
+prod:** `LEARN_EVENTS` (class passcode hashes), `LEARN_TOKEN_SECRET`, `LEARN_GATEWAY_KEY`;
+optional `LEARN_AI_MODELS`, `LEARN_AI_CONCURRENCY`; `LEARN_DISABLED=1` only to force the
+classroom off. Without the first two nobody can join (fails closed). `/api/health` reports
+`learn_*_configured` booleans. How to make and rotate them: backend `api/learn/README.md`.
+The frontend needs no new variable (it uses `NEXT_PUBLIC_API_SERVER_URL`).
+
 **Prod** = the same list plus `GOOGLE_CAPTCHA_SECRET_KEY STRIPE_SECRET_KEY RESEND_API_KEY
 BACKEND_CRON_TOKEN`.
 
