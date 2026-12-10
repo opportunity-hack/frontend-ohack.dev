@@ -124,6 +124,12 @@ module.exports = {
         destination: "/hack/:event_id/mentor-checkin",
         permanent: false,
       },
+      // The /learn lesson was first planned at this longer address (issue #543).
+      {
+        source: "/learn/funny-story-generator",
+        destination: "/learn/story",
+        permanent: false,
+      },
     ];
   },
 
@@ -225,6 +231,18 @@ module.exports = {
           {
             key: "Permissions-Policy",
             value: "camera=(self), microphone=(), geolocation=()",
+          },
+        ],
+      },
+      {
+        // The Python runtime for /learn (~12 MB, copied from node_modules by
+        // scripts/copy-pyodide.mjs). The version is in the path, so it can be
+        // cached for good. Must stay AFTER the catch-all: the last match wins.
+        source: "/pyodide/:path*",
+        headers: [
+          {
+            key: "Cache-Control",
+            value: "public, max-age=31536000, immutable",
           },
         ],
       },
