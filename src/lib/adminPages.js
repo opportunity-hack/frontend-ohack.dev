@@ -33,6 +33,7 @@ import FeedbackIcon from "@mui/icons-material/Feedback";
 import EventAvailableIcon from "@mui/icons-material/EventAvailable";
 import VpnKeyIcon from "@mui/icons-material/VpnKey";
 import SmartToyIcon from "@mui/icons-material/SmartToy";
+import SchoolIcon from "@mui/icons-material/School";
 import { ADMIN_PERMISSION, CHECKIN_PERMISSIONS } from "./adminPermissions";
 
 export const ADMIN_DASHBOARD = {
@@ -81,6 +82,14 @@ export const ADMIN_NAV_GROUPS = [
         description: "Manage prizes and giveaways",
         Icon: CardGiftcardIcon,
         color: "#ff9800",
+      },
+      {
+        path: "/admin/learn",
+        label: "Classroom (Learn)",
+        description:
+          "Live view of students on ohack.dev/learn: who is on which level, who needs help, and the on/off switch",
+        Icon: SchoolIcon,
+        color: "#2F6E50",
       },
       {
         path: "/admin/reimbursements",
