@@ -40,6 +40,14 @@ SLACK_WEBHOOK BACKEND_NEWS_TOKEN GCLOUD_CDN_BUCKET CDN_SERVER GOOGLE_APPLICATION
 RESEND_WELCOME_EMAIL_KEY README_API_KEY BACKEND_PRAISE_TOKEN NEXT_PUBLIC_OPENAI_API_KEY
 GITHUB_TOKEN RESEND_EMAIL_STATUS_KEY SENTRY_DSN GATEWAY_KEY_ENCRYPTION_KEY LITELLM_MASTER_KEY`.
 
+**Classroom (`/learn`, Dec 2026) needs no new secret.** Classes, passcodes, the AI key and
+the model order are set on `/admin/learn` and stored in Firestore (`learn_config/global`).
+Creating the AI key uses the `LITELLM_MASTER_KEY` + `GATEWAY_KEY_ENCRYPTION_KEY` already
+listed above. Optional operator overrides (unset everywhere): `LEARN_DISABLED=1` (hard off),
+`LEARN_EVENTS`, `LEARN_TOKEN_SECRET`, `LEARN_GATEWAY_KEY`, `LEARN_AI_MODELS`,
+`LEARN_AI_CONCURRENCY` — see backend `api/learn/README.md`. The frontend needs no new
+variable (it uses `NEXT_PUBLIC_API_SERVER_URL`).
+
 **Prod** = the same list plus `GOOGLE_CAPTCHA_SECRET_KEY STRIPE_SECRET_KEY RESEND_API_KEY
 BACKEND_CRON_TOKEN`.
 

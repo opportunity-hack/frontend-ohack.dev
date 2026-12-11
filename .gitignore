@@ -15,3 +15,6 @@ test-scroll-behavior.sh
 
 # Playwright MCP screenshot/console artifacts
 .playwright-mcp/
+
+# Pyodide runtime for /learn — copied from node_modules by scripts/copy-pyodide.mjs
+public/pyodide/
