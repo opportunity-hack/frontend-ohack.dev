@@ -133,6 +133,13 @@ const ContactPage = () => {
     error: recaptchaError,
   } = useRecaptcha();
   const formRef = useRef(null);
+  // When the form first rendered, so the submit can say how long it took.
+  // A signal for the backend, never a gate here: ?type=claim_reward
+  // prefills the message, so a fast submit is often a real person.
+  const formMountedAtRef = useRef(Date.now());
+  // Offscreen decoy field, kept out of formState so it can never be
+  // validated, prefilled from the query string or shown back to anyone.
+  const [ohxRef2, setOhxRef2] = useState("");
 
   useEffect(() => {
     initFacebookPixel();
@@ -233,9 +240,18 @@ const ContactPage = () => {
         setIsSubmitting(false);
         return;
       }
+      // The two extra fields are optional signals the backend scores.
+      // It answers a quarantined submission with the same success as any
+      // other, and this page shows that same success either way: telling
+      // a sender they were flagged only teaches the next attempt.
       await axios.post(`${apiServerUrl}/api/contact`, {
         ...formState,
         recaptchaToken,
+        ohx_ref_2: ohxRef2,
+        formElapsedMs: Math.max(
+          0,
+          Math.round(Date.now() - formMountedAtRef.current),
+        ),
       });
       setSubmitSuccess(true);
       trackEvent({
@@ -243,6 +259,7 @@ const ContactPage = () => {
         params: { event_label: formState.inquiryType, page: "contact" },
       });
       setFormState(initialFormState);
+      setOhxRef2("");
     } catch (error) {
       console.error("Error submitting contact form:", error);
       trackEvent({
@@ -346,6 +363,9 @@ const ContactPage = () => {
                     style={{ marginTop: 20 }}
                     onClick={() => {
                       setSubmitSuccess(false);
+                      // A second message gets its own clock, not the
+                      // first one's.
+                      formMountedAtRef.current = Date.now();
                       window.scrollTo(0, 0);
                     }}
                   >
@@ -356,8 +376,52 @@ const ContactPage = () => {
                 <form
                   onSubmit={handleSubmit}
                   noValidate
-                  style={{ display: "grid", gap: 18 }}
+                  style={{ display: "grid", gap: 18, position: "relative" }}
                 >
+                  <p
+                    style={{
+                      margin: 0,
+                      fontSize: 14,
+                      lineHeight: 1.5,
+                      color: "var(--muted)",
+                    }}
+                  >
+                    Opportunity Hack is 100% volunteer-run. We welcome
+                    nonprofits, judges, mentors and sponsors, and we do not
+                    respond to vendor or sales solicitations.
+                  </p>
+
+                  {/* Decoy for form-filling scripts. Offscreen rather than
+                      display:none or type="hidden" (scripts skip those),
+                      no label, out of the tab order and the accessibility
+                      tree, and named nothing a browser or password manager
+                      would autofill. Filling it blocks nothing here: the
+                      value is sent and the backend decides. */}
+                  <div
+                    aria-hidden="true"
+                    style={{
+                      position: "absolute",
+                      left: "-9999px",
+                      top: "auto",
+                      width: 1,
+                      height: 1,
+                      overflow: "hidden",
+                      opacity: 0,
+                      pointerEvents: "none",
+                    }}
+                  >
+                    <input
+                      type="text"
+                      name="ohx_ref_2"
+                      value={ohxRef2}
+                      onChange={(e) => setOhxRef2(e.target.value)}
+                      tabIndex={-1}
+                      autoComplete="off"
+                      data-lpignore="true"
+                      data-1p-ignore="true"
+                    />
+                  </div>
+
                   <div
                     style={{
                       display: "grid",

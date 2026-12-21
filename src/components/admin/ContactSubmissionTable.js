@@ -15,6 +15,11 @@ import {
 } from "@mui/material";
 import { styled } from "@mui/system";
 import MailOutlineIcon from "@mui/icons-material/MailOutline";
+import {
+  contactStatus,
+  contactStatusColor,
+  contactStatusLabel,
+} from "../../lib/contactSubmissionStatus";
 
 const StyledTableContainer = styled(TableContainer)(({ theme }) => ({
   width: "100%",
@@ -47,11 +52,6 @@ const StyledTableRow = styled(TableRow)(({ theme }) => ({
     borderBottom: `1px solid ${theme.palette.divider}`,
   },
 }));
-
-const statusColorMap = {
-  new: "warning",
-  responded: "success",
-};
 
 const columns = [
   { id: "timestamp", label: "Submitted", minWidth: 120 },
@@ -132,10 +132,9 @@ const ContactSubmissionTable = ({
                   <StyledTableCell key={column.id} data-label={column.label}>
                     {column.id === "status" ? (
                       <Chip
-                        label={sub.status || "new"}
-                        color={statusColorMap[sub.status] || "warning"}
+                        label={contactStatusLabel(contactStatus(sub))}
+                        color={contactStatusColor(contactStatus(sub))}
                         size="small"
-                        sx={{ textTransform: "capitalize" }}
                       />
                     ) : column.id === "timestamp" ? (
                       formatDate(sub.timestamp)

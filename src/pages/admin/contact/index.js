@@ -12,6 +12,13 @@ import {
 import AdminPage from "../../../components/admin/AdminPage";
 import ContactSubmissionTable from "../../../components/admin/ContactSubmissionTable";
 import ContactSubmissionDetailDialog from "../../../components/admin/ContactSubmissionDetailDialog";
+import {
+  CONTACT_INBOX_FILTER,
+  contactStatusColor,
+  contactStatusCounts,
+  contactStatusLabel,
+  matchesContactStatusFilter,
+} from "../../../lib/contactSubmissionStatus";
 
 const AdminContactPage = withRequiredAuthInfo(({ userClass }) => {
   const { accessToken } = useAuthInfo();
@@ -25,7 +32,7 @@ const AdminContactPage = withRequiredAuthInfo(({ userClass }) => {
   const [orderBy, setOrderBy] = useState("timestamp");
   const [order, setOrder] = useState("desc");
   const [filter, setFilter] = useState("");
-  const [statusFilter, setStatusFilter] = useState("all");
+  const [statusFilter, setStatusFilter] = useState(CONTACT_INBOX_FILTER);
   const [detailDialogOpen, setDetailDialogOpen] = useState(false);
   const [selectedSubmission, setSelectedSubmission] = useState(null);
 
@@ -139,7 +146,7 @@ const AdminContactPage = withRequiredAuthInfo(({ userClass }) => {
 
   const sortedAndFilteredSubmissions = submissions
     .filter((sub) => {
-      if (statusFilter !== "all" && (sub.status || "new") !== statusFilter) return false;
+      if (!matchesContactStatusFilter(sub, statusFilter)) return false;
       if (!filter) return true;
       const searchValue = filter.toLowerCase();
       const fullName = `${sub.firstName || ""} ${sub.lastName || ""}`.toLowerCase();
@@ -158,16 +165,10 @@ const AdminContactPage = withRequiredAuthInfo(({ userClass }) => {
       return 0;
     });
 
-  const statusCounts = submissions.reduce((acc, sub) => {
-    const s = sub.status || "new";
-    acc[s] = (acc[s] || 0) + 1;
-    return acc;
-  }, {});
-
-  const statusColorMap = {
-    new: "warning",
-    responded: "success",
-  };
+  const statusCounts = contactStatusCounts(submissions);
+  const inboxCount = submissions.filter((sub) =>
+    matchesContactStatusFilter(sub, CONTACT_INBOX_FILTER)
+  ).length;
 
   if (!isAdmin) {
     return (
@@ -186,21 +187,32 @@ const AdminContactPage = withRequiredAuthInfo(({ userClass }) => {
     >
       {/* Summary chips */}
       <Box sx={{ mb: 2, display: "flex", gap: 1, flexWrap: "wrap" }}>
+        {/* Inbox first: quarantined spam is out of the default list,
+            suspect stays in it. The Spam chip still opens the quarantine
+            so a wrong call can be found and rescued. */}
         <Chip
-          label={`Total: ${submissions.length}`}
+          label={`Inbox: ${inboxCount}`}
+          variant={statusFilter === CONTACT_INBOX_FILTER ? "filled" : "outlined"}
+          onClick={() => setStatusFilter(CONTACT_INBOX_FILTER)}
+        />
+        {statusCounts.map(({ status, count }) => (
+          <Chip
+            key={status}
+            label={`${contactStatusLabel(status)}: ${count}`}
+            color={contactStatusColor(status)}
+            variant={statusFilter === status ? "filled" : "outlined"}
+            onClick={() =>
+              setStatusFilter(
+                statusFilter === status ? CONTACT_INBOX_FILTER : status
+              )
+            }
+          />
+        ))}
+        <Chip
+          label={`All: ${submissions.length}`}
           variant={statusFilter === "all" ? "filled" : "outlined"}
           onClick={() => setStatusFilter("all")}
         />
-        {Object.entries(statusCounts).map(([status, count]) => (
-          <Chip
-            key={status}
-            label={`${status}: ${count}`}
-            color={statusColorMap[status] || "default"}
-            variant={statusFilter === status ? "filled" : "outlined"}
-            onClick={() => setStatusFilter(statusFilter === status ? "all" : status)}
-            sx={{ textTransform: "capitalize" }}
-          />
-        ))}
       </Box>
 
       <Box sx={{ mb: 3, width: "100%" }}>
