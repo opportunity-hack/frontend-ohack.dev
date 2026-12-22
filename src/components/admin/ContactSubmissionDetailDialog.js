@@ -22,11 +22,13 @@ import {
 } from "@mui/material";
 import CloseIcon from "@mui/icons-material/Close";
 import AdminEmailCompose from "./AdminEmailCompose";
-
-const statusOptions = [
-  { value: "new", label: "New", color: "warning" },
-  { value: "responded", label: "Responded", color: "success" },
-];
+import {
+  CONTACT_STATUS_OPTIONS,
+  contactSpamSignals,
+  contactStatus,
+  contactStatusColor,
+  contactStatusLabel,
+} from "../../lib/contactSubmissionStatus";
 
 const INQUIRY_TYPE_DISPLAY = {
   hackathon: "General Hackathon Inquiry",
@@ -99,7 +101,7 @@ const ContactSubmissionDetailDialog = ({
 
   useEffect(() => {
     if (submission) {
-      setStatus(submission.status || "new");
+      setStatus(contactStatus(submission));
       setAdminNotes(submission.adminNotes || "");
     }
   }, [submission]);
@@ -115,6 +117,22 @@ const ContactSubmissionDetailDialog = ({
   };
 
   const fullName = `${submission.firstName || ""} ${submission.lastName || ""}`.trim();
+  const currentStatus = contactStatus(submission);
+  const spamSignals = contactSpamSignals(submission);
+  // An unknown backend status still has to be selectable, or the Select
+  // renders empty and saving would quietly rewrite it.
+  const statusOptions = CONTACT_STATUS_OPTIONS.some(
+    (option) => option.value === currentStatus
+  )
+    ? CONTACT_STATUS_OPTIONS
+    : [
+        ...CONTACT_STATUS_OPTIONS,
+        {
+          value: currentStatus,
+          label: contactStatusLabel(currentStatus),
+          color: "default",
+        },
+      ];
 
   return (
     <Dialog
@@ -131,10 +149,9 @@ const ContactSubmissionDetailDialog = ({
             {fullName || "Contact Submission"}
           </Typography>
           <Chip
-            label={submission.status || "new"}
-            color={statusOptions.find((s) => s.value === (submission.status || "new"))?.color || "default"}
+            label={contactStatusLabel(currentStatus)}
+            color={contactStatusColor(currentStatus)}
             size="small"
-            sx={{ textTransform: "capitalize" }}
           />
         </Box>
         <IconButton onClick={onClose} size="small">
@@ -183,6 +200,12 @@ const ContactSubmissionDetailDialog = ({
               />
             </Grid>
           </Grid>
+          {(currentStatus === "spam" || currentStatus === "suspect") && (
+            <Typography variant="body2" color="text.secondary" sx={{ mt: 2 }}>
+              Real person? Set Status to New and save. That puts the message
+              back in the inbox.
+            </Typography>
+          )}
         </Paper>
 
         {/* Contact Information */}
@@ -216,6 +239,13 @@ const ContactSubmissionDetailDialog = ({
                 value={submission.receiveUpdates ? "Yes" : "No"}
               />
             </Grid>
+            {/* The login behind the message. May differ from Email, which is
+                where they want the reply. Absent before sign-in was required. */}
+            {submission.authEmail && (
+              <Grid size={{ xs: 12, sm: 4 }}>
+                <Field label="Signed in as" value={submission.authEmail} />
+              </Grid>
+            )}
           </Grid>
         </Section>
 
@@ -225,6 +255,44 @@ const ContactSubmissionDetailDialog = ({
             {submission.message || "-"}
           </Typography>
         </Section>
+
+        {/* Why the backend flagged it, when it said. Absent on older
+            submissions and until scoring ships, so no empty section. */}
+        {spamSignals && (
+          <Section title="Spam Signals">
+            <Grid container spacing={2}>
+              {spamSignals.spamScore !== null && (
+                <Grid size={{ xs: 12, sm: 4 }}>
+                  <Field label="Spam Score" value={String(spamSignals.spamScore)} />
+                </Grid>
+              )}
+              {spamSignals.recaptchaScore !== null && (
+                <Grid size={{ xs: 12, sm: 4 }}>
+                  <Field
+                    label="reCAPTCHA Score"
+                    value={String(spamSignals.recaptchaScore)}
+                  />
+                </Grid>
+              )}
+              {spamSignals.reasons.length > 0 && (
+                <Grid size={{ xs: 12 }}>
+                  <Typography
+                    variant="body2"
+                    color="text.secondary"
+                    sx={{ fontWeight: 500, mb: 1 }}
+                  >
+                    Reasons
+                  </Typography>
+                  <Box sx={{ display: "flex", gap: 1, flexWrap: "wrap" }}>
+                    {spamSignals.reasons.map((reason, index) => (
+                      <Chip key={`${reason}-${index}`} label={reason} size="small" variant="outlined" />
+                    ))}
+                  </Box>
+                </Grid>
+              )}
+            </Grid>
+          </Section>
+        )}
 
         {/* Email Correspondence */}
         <AdminEmailCompose
