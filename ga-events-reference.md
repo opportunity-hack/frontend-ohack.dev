@@ -62,6 +62,8 @@ export const trackEvent = ({ action, params }) => {
 | `input` | Form field changed | `{ category: [form_name], label: [field_name] }` | Track form completion patterns |
 | `submit` | Form submitted | `{ category: [form_name], label: [status], value: [amount] }` | Measure conversion rates |
 
+- `contact_sign_in_click` - A signed-out visitor pressed the sign-in button on `/contact` (`page: "contact"`, `event_label`: `gate` = the card in place of the form, `session_expired` = the login ended before the message was sent)
+
 ## Hackathon Request Form Events
 
 The hackathon request form at `/hack/request.js` implements detailed event tracking:

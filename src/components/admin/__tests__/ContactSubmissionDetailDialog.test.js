@@ -90,3 +90,22 @@ describe("ContactSubmissionDetailDialog spam signals", () => {
     ).toBeInTheDocument();
   });
 });
+
+describe("ContactSubmissionDetailDialog sender login", () => {
+  it("shows which login sent it, next to the reply address", () => {
+    renderDialog({
+      ...base,
+      status: "new",
+      authUserId: "propel-uuid-1",
+      authEmail: "alex.personal@example.com",
+    });
+    expect(screen.getByText("Signed in as")).toBeInTheDocument();
+    expect(screen.getByText("alex.personal@example.com")).toBeInTheDocument();
+    expect(screen.getByText("alex@example.org")).toBeInTheDocument();
+  });
+
+  it("shows no empty row for a submission from before sign-in", () => {
+    renderDialog({ ...base, status: "new" });
+    expect(screen.queryByText("Signed in as")).not.toBeInTheDocument();
+  });
+});

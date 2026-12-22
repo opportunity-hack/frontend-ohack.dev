@@ -239,6 +239,13 @@ const ContactSubmissionDetailDialog = ({
                 value={submission.receiveUpdates ? "Yes" : "No"}
               />
             </Grid>
+            {/* The login behind the message. May differ from Email, which is
+                where they want the reply. Absent before sign-in was required. */}
+            {submission.authEmail && (
+              <Grid size={{ xs: 12, sm: 4 }}>
+                <Field label="Signed in as" value={submission.authEmail} />
+              </Grid>
+            )}
           </Grid>
         </Section>
 

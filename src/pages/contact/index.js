@@ -3,6 +3,7 @@ import Head from "next/head";
 import Link from "next/link";
 import { useRouter } from "next/router";
 import axios from "axios";
+import { useAuthInfo, useRedirectFunctions } from "@propelauth/react";
 import {
   Box,
   Button,
@@ -118,14 +119,93 @@ const initialFormState = {
 const fieldSx = { ...refinedFieldSx, mb: 0 };
 const noteCardStyle = { padding: "14px 16px", background: "var(--surface-2)" };
 const asideCardStyle = { padding: 20 };
+// Shared by the auth placeholder and the sign-in card so neither one shifts
+// the page. The form is taller and grows downward, below the fold.
+const FORM_AREA_MIN_HEIGHT = 420;
+
+// Signing in leaves the page, so whatever is in the form waits in this tab's
+// sessionStorage and is put back, once, on return to the same URL.
+const DRAFT_KEY = "ohack.contactDraft";
+
+const saveDraft = (form) => {
+  try {
+    window.sessionStorage.setItem(
+      DRAFT_KEY,
+      JSON.stringify({ search: window.location.search, form }),
+    );
+  } catch {
+    // Storage blocked or full: signing in still has to work.
+  }
+};
+
+const takeDraft = () => {
+  try {
+    const draft = JSON.parse(window.sessionStorage.getItem(DRAFT_KEY));
+    window.sessionStorage.removeItem(DRAFT_KEY);
+    return draft?.search === window.location.search ? draft.form : null;
+  } catch {
+    return null;
+  }
+};
+
+// Name and email from the login, for fields that are still empty.
+const withLoginDetails = (form, user) => ({
+  ...form,
+  firstName: form.firstName || user?.firstName || "",
+  lastName: form.lastName || user?.lastName || "",
+  email: form.email || user?.email || "",
+});
+
+/** What a signed-out visitor sees where the form would be. */
+const SignInCard = ({ hasMessage, onSignIn }) => (
+  <div
+    style={{
+      minHeight: FORM_AREA_MIN_HEIGHT,
+      display: "flex",
+      flexDirection: "column",
+      justifyContent: "center",
+      alignItems: "flex-start",
+    }}
+  >
+    <Eyebrow>One quick step</Eyebrow>
+    <h2 className="ohx-display" style={{ fontSize: 26, marginTop: 8 }}>
+      Sign in to send us a message.
+    </h2>
+    <p
+      style={{
+        margin: "12px 0 0",
+        fontSize: 16,
+        lineHeight: 1.6,
+        color: "var(--muted)",
+        maxWidth: "52ch",
+      }}
+    >
+      It takes a few seconds with Google or Slack, even if you've never been
+      here before. We're 100% volunteer-run, and this keeps automated spam out
+      so a real person has time to read your note.
+      {hasMessage && " Your message will be waiting here when you get back."}
+    </p>
+    <button
+      type="button"
+      className="ohx-btn ohx-btn--primary"
+      style={{ marginTop: 22 }}
+      onClick={onSignIn}
+    >
+      Sign in to continue
+    </button>
+  </div>
+);
 
 /**
- * Contact form page. Logic (validation, reCAPTCHA, mentor/judge read-first
- * confirmation, ?type= prefill, GA events) is unchanged from the previous
- * version — only the presentation moved to the refined design.
+ * Contact form page. The page is public and server-rendered; only the form
+ * area needs a login, and the backend enforces it (401 without one). Never
+ * wrap the page in RequiredAuthProvider: that hides it from search engines
+ * and link previews.
  */
 const ContactPage = () => {
   const router = useRouter();
+  const { loading: authLoading, isLoggedIn, user } = useAuthInfo();
+  const { redirectToLoginPage } = useRedirectFunctions();
   const { apiServerUrl } = useEnv();
   const {
     getRecaptchaToken,
@@ -133,7 +213,7 @@ const ContactPage = () => {
     error: recaptchaError,
   } = useRecaptcha();
   const formRef = useRef(null);
-  // When the form first rendered, so the submit can say how long it took.
+  // When the page first rendered, so the submit can say how long it took.
   // A signal for the backend, never a gate here: ?type=claim_reward
   // prefills the message, so a fast submit is often a real person.
   const formMountedAtRef = useRef(Date.now());
@@ -150,6 +230,8 @@ const ContactPage = () => {
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [submitSuccess, setSubmitSuccess] = useState(false);
   const [submitError, setSubmitError] = useState("");
+  // The backend refused the token (401): the login ended while they typed.
+  const [sessionExpired, setSessionExpired] = useState(false);
   const [confirmDialog, setConfirmDialog] = useState({
     open: false,
     pendingType: null,
@@ -157,8 +239,35 @@ const ContactPage = () => {
   const pendingConfirmType =
     INQUIRY_TYPES.find((t) => t.value === confirmDialog.pendingType) ?? null;
 
+  // Back from signing in: put the form back as it was. Declared before the
+  // ?type= effect, which must not overwrite a message that was edited.
+  const restoredForSearchRef = useRef(null);
+  useEffect(() => {
+    const draft = takeDraft();
+    if (!draft) return;
+    restoredForSearchRef.current = window.location.search;
+    setFormState((prev) => ({ ...prev, ...draft }));
+  }, []);
+
+  // Keyed on who is signed in, not on the `user` object: that is a new object
+  // on every token refresh and would refill a field someone just emptied.
+  useEffect(() => {
+    if (isLoggedIn) setFormState((prev) => withLoginDetails(prev, user));
+  }, [isLoggedIn, user?.userId, user?.email]);
+
+  const signIn = (from) => {
+    trackEvent({
+      action: "contact_sign_in_click",
+      params: { event_label: from, page: "contact" },
+    });
+    saveDraft(formState);
+    // The full URL, so ?type= and &hearts= survive the round trip.
+    redirectToLoginPage({ postLoginRedirectUrl: window.location.href });
+  };
+
   // Get inquiry type from URL query if available
   useEffect(() => {
+    if (restoredForSearchRef.current === window.location.search) return;
     if (
       router.query.type &&
       INQUIRY_TYPES.some((type) => type.value === router.query.type)
@@ -233,6 +342,7 @@ const ContactPage = () => {
     if (!validateForm()) return;
     setIsSubmitting(true);
     setSubmitError("");
+    setSessionExpired(false);
     try {
       const recaptchaToken = await getRecaptchaToken();
       if (!recaptchaToken && process.env.NODE_ENV !== "development") {
@@ -244,6 +354,7 @@ const ContactPage = () => {
       // It answers a quarantined submission with the same success as any
       // other, and this page shows that same success either way: telling
       // a sender they were flagged only teaches the next attempt.
+      // AxiosWrapper (_app.js) adds the login token to this request.
       await axios.post(`${apiServerUrl}/api/contact`, {
         ...formState,
         recaptchaToken,
@@ -258,7 +369,7 @@ const ContactPage = () => {
         action: "contact_form_submit",
         params: { event_label: formState.inquiryType, page: "contact" },
       });
-      setFormState(initialFormState);
+      setFormState(withLoginDetails(initialFormState, user));
       setOhxRef2("");
     } catch (error) {
       console.error("Error submitting contact form:", error);
@@ -266,7 +377,13 @@ const ContactPage = () => {
         action: "contact_form_error",
         params: { event_label: error.message, page: "contact" },
       });
-      setSubmitError("Failed to submit your message. Please try again later.");
+      if (error.response?.status === 401) {
+        setSessionExpired(true);
+      } else {
+        setSubmitError(
+          "Failed to submit your message. Please try again later.",
+        );
+      }
     } finally {
       setIsSubmitting(false);
     }
@@ -372,6 +489,24 @@ const ContactPage = () => {
                     Send another message
                   </button>
                 </div>
+              ) : authLoading ? (
+                <div
+                  style={{
+                    minHeight: FORM_AREA_MIN_HEIGHT,
+                    display: "grid",
+                    placeItems: "center",
+                  }}
+                >
+                  <CircularProgress
+                    size={22}
+                    aria-label="Loading the contact form"
+                  />
+                </div>
+              ) : !isLoggedIn ? (
+                <SignInCard
+                  hasMessage={Boolean(formState.message.trim())}
+                  onSignIn={() => signIn("gate")}
+                />
               ) : (
                 <form
                   onSubmit={handleSubmit}
@@ -596,6 +731,28 @@ const ContactPage = () => {
                     >
                       {submitError || recaptchaError}
                     </p>
+                  )}
+
+                  {sessionExpired && (
+                    <div
+                      role="alert"
+                      className="ohx-card"
+                      style={noteCardStyle}
+                    >
+                      <p style={{ margin: 0, fontSize: 15, lineHeight: 1.55 }}>
+                        Your sign-in ended before this was sent, so we don't
+                        have your message yet. Sign in again and it will be
+                        waiting here, ready to send.
+                      </p>
+                      <button
+                        type="button"
+                        className="ohx-btn ohx-btn--ghost"
+                        style={{ marginTop: 12 }}
+                        onClick={() => signIn("session_expired")}
+                      >
+                        Sign in again
+                      </button>
+                    </div>
                   )}
 
                   <div

@@ -1,7 +1,10 @@
 /**
- * /contact spam signals.
+ * /contact sign-in gate and spam signals.
  *
- * The contract these tests hold: the browser only reports signals
+ * Sending needs a login (the backend answers 401 without one), but only the
+ * form area is gated: the page itself stays public and server-rendered.
+ *
+ * The spam contract these tests hold: the browser only reports signals
  * (ohx_ref_2, formElapsedMs) and never judges them. A filled decoy field
  * still submits, a quarantined 201 still shows the normal success, and
  * the only thing that blocks a sender here is the form's own validation.
@@ -11,6 +14,19 @@
 import React from "react";
 import { render, screen, fireEvent, waitFor } from "@testing-library/react";
 import axios from "axios";
+
+// Stable objects on purpose: a fresh `user` or `query` per render would
+// re-run the page's effects forever.
+const mockRedirectToLoginPage = jest.fn();
+let mockAuth;
+jest.mock("@propelauth/react", () => ({
+  useAuthInfo: () => mockAuth,
+  useRedirectFunctions: () => ({
+    redirectToLoginPage: mockRedirectToLoginPage,
+  }),
+}));
+let mockRouter;
+jest.mock("next/router", () => ({ useRouter: () => mockRouter }));
 
 // Same reCAPTCHA mock as LeadForm's tests: the page's default export wraps
 // the form in ReCaptchaProvider, so the provider export has to exist too.
@@ -29,7 +45,41 @@ jest.mock("../../lib/ga", () => ({
   initFacebookPixel: jest.fn(),
 }));
 
+import { trackEvent } from "../../lib/ga";
 import ContactPage from "../../pages/contact/index";
+
+const LOADING = { loading: true, isLoggedIn: undefined, user: undefined };
+const LOGGED_OUT = { loading: false, isLoggedIn: false, user: null };
+const signedInAs = (user = {}) => ({
+  loading: false,
+  isLoggedIn: true,
+  accessToken: "test-token",
+  user: {
+    userId: "propel-uuid-1",
+    firstName: "Sam",
+    lastName: "Signedin",
+    email: "sam@example.com",
+    ...user,
+  },
+});
+
+const visit = (search = "") => {
+  window.history.replaceState({}, "", `/contact${search}`);
+  mockRouter = { query: Object.fromEntries(new URLSearchParams(search)) };
+};
+
+beforeEach(() => {
+  jest.clearAllMocks();
+  window.sessionStorage.clear();
+  visit();
+  mockAuth = signedInAs();
+  axios.post.mockResolvedValue({ status: 201, data: { success: true } });
+});
+
+const signInButton = () =>
+  screen.queryByRole("button", { name: /sign in to continue/i });
+const sendButton = () =>
+  screen.queryByRole("button", { name: /send message/i });
 
 const decoy = () => document.querySelector('input[name="ohx_ref_2"]');
 
@@ -56,12 +106,137 @@ const fillValidForm = (
   });
 };
 
-describe("/contact spam signals", () => {
-  beforeEach(() => {
-    jest.clearAllMocks();
-    axios.post.mockResolvedValue({ status: 201, data: { success: true } });
+describe("/contact sign-in gate", () => {
+  it("shows a sign-in card and no form to a signed-out visitor", () => {
+    mockAuth = LOGGED_OUT;
+    render(<ContactPage />);
+    expect(signInButton()).toBeInTheDocument();
+    expect(sendButton()).not.toBeInTheDocument();
+    expect(screen.queryByLabelText(/^message/i)).not.toBeInTheDocument();
+    expect(decoy()).not.toBeInTheDocument();
+    // The page around the form stays public.
+    expect(screen.getByRole("heading", { level: 1 })).toBeInTheDocument();
+    expect(screen.getByText("Quick links")).toBeInTheDocument();
   });
 
+  it("comes back to the same URL, query string included", () => {
+    visit("?type=claim_reward&hearts=12");
+    mockAuth = LOGGED_OUT;
+    render(<ContactPage />);
+    fireEvent.click(signInButton());
+    expect(mockRedirectToLoginPage).toHaveBeenCalledTimes(1);
+    expect(mockRedirectToLoginPage).toHaveBeenCalledWith({
+      postLoginRedirectUrl: `${window.location.origin}/contact?type=claim_reward&hearts=12`,
+    });
+    expect(trackEvent).toHaveBeenCalledWith({
+      action: "contact_sign_in_click",
+      params: { event_label: "gate", page: "contact" },
+    });
+  });
+
+  it("shows neither the card nor the form while sign-in is still loading", () => {
+    mockAuth = LOADING;
+    const { rerender } = render(<ContactPage />);
+    expect(signInButton()).not.toBeInTheDocument();
+    expect(sendButton()).not.toBeInTheDocument();
+
+    mockAuth = signedInAs();
+    rerender(<ContactPage />);
+    expect(signInButton()).not.toBeInTheDocument();
+    expect(sendButton()).toBeInTheDocument();
+  });
+
+  it("prefills name and email from the login and never clobbers typing", () => {
+    const { rerender } = render(<ContactPage />);
+    expect(screen.getByLabelText(/first name/i)).toHaveValue("Sam");
+    expect(screen.getByLabelText(/last name/i)).toHaveValue("Signedin");
+    expect(screen.getByLabelText(/email address/i)).toHaveValue(
+      "sam@example.com",
+    );
+
+    // Prefilled, not locked: replies can go to a work address, and an
+    // emptied field stays empty.
+    fireEvent.change(screen.getByLabelText(/email address/i), {
+      target: { value: "sam@work.example.org" },
+    });
+    fireEvent.change(screen.getByLabelText(/last name/i), {
+      target: { value: "" },
+    });
+    // A token refresh hands the page a new `user` object for the same person.
+    mockAuth = signedInAs();
+    rerender(<ContactPage />);
+    expect(screen.getByLabelText(/email address/i)).toHaveValue(
+      "sam@work.example.org",
+    );
+    expect(screen.getByLabelText(/last name/i)).toHaveValue("");
+  });
+
+  it("keeps the ?type=claim_reward prefill once signed in", () => {
+    visit("?type=claim_reward&hearts=12");
+    render(<ContactPage />);
+    expect(screen.getByLabelText(/^message/i).value).toMatch(
+      /I have earned 12 hearts/,
+    );
+    expect(screen.getByLabelText(/first name/i)).toHaveValue("Sam");
+  });
+
+  it("asks for a new sign-in on a 401 and keeps what was typed", async () => {
+    axios.post.mockRejectedValue(
+      Object.assign(new Error("Request failed with status code 401"), {
+        response: { status: 401 },
+      }),
+    );
+    const { unmount } = render(<ContactPage />);
+    fillValidForm();
+    fireEvent.click(sendButton());
+
+    const again = await screen.findByRole("button", { name: /sign in again/i });
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      /sign-in ended before this was sent/i,
+    );
+    expect(
+      screen.queryByText(/thank you for reaching out/i),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByText(/please try again later/i),
+    ).not.toBeInTheDocument();
+    expect(screen.getByLabelText(/^message/i)).toHaveValue(
+      "We run a food bank and would love to take part.",
+    );
+
+    // Signing in leaves the page, so the message has to survive the trip.
+    fireEvent.click(again);
+    expect(mockRedirectToLoginPage).toHaveBeenCalledTimes(1);
+    unmount();
+    render(<ContactPage />);
+    expect(screen.getByLabelText(/^message/i)).toHaveValue(
+      "We run a food bank and would love to take part.",
+    );
+    expect(screen.getByLabelText(/first name/i)).toHaveValue("Alex");
+    expect(screen.getByLabelText(/email address/i)).toHaveValue(
+      "alex@example.org",
+    );
+    // Restored once, then gone from the browser.
+    expect(window.sessionStorage).toHaveLength(0);
+  });
+
+  it("still shows the generic error, not a sign-in prompt, on a 500", async () => {
+    axios.post.mockRejectedValue(
+      Object.assign(new Error("boom"), { response: { status: 500 } }),
+    );
+    render(<ContactPage />);
+    fillValidForm();
+    fireEvent.click(sendButton());
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      /please try again later/i,
+    );
+    expect(
+      screen.queryByRole("button", { name: /sign in/i }),
+    ).not.toBeInTheDocument();
+  });
+});
+
+describe("/contact spam signals", () => {
   afterEach(() => {
     jest.restoreAllMocks();
   });
